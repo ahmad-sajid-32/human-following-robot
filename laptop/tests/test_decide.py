@@ -93,6 +93,20 @@ def test_histogram_same_person_closer():
     a = [0.5, 0.5, 0.0]; b = [0.48, 0.52, 0.0]; c = [0.0, 0.1, 0.9]
     assert histogram_distance(a, b) < histogram_distance(a, c)
 
+
+from person_follow import visibility_score, shake_score
+import numpy as np
+
+def test_visibility_clear_vs_foggy():
+    clear = (np.random.RandomState(1).rand(60, 80) * 255).astype("uint8")
+    foggy = np.full((60, 80), 180, dtype="uint8")
+    assert visibility_score(clear) > visibility_score(foggy) * 10
+def test_shake_detects_jump():
+    a = np.zeros((40, 40), dtype="uint8")
+    b = np.full((40, 40), 90, dtype="uint8")
+    assert shake_score(a, b) == 90
+    assert shake_score(a, a) == 0
+
 if __name__ == "__main__":
     for fn in [v for k, v in sorted(globals().items()) if k.startswith("test_")]:
         fn(); print("PASS", fn.__name__)

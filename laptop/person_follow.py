@@ -127,9 +127,45 @@ def decide_explain(cx: float, height_frac: float,
 
 
 # COCO classes treated as obstacles when they block the drive corridor.
+COCO_NAMES = {0: "person", 39: "bottle", 41: "cup", 56: "chair",
+              57: "couch", 58: "plant", 60: "table", 62: "tv",
+              63: "laptop", 64: "mouse", 66: "keyboard", 67: "phone",
+              73: "book", 74: "clock", 75: "vase", 76: "scissors"}
+
 OBSTACLE_CLASSES = {56: "chair", 57: "couch", 58: "plant", 60: "table",
                     62: "tv", 63: "laptop", 64: "mouse", 67: "phone",
                     73: "book", 74: "clock", 75: "vase"}
+
+
+def visibility_score(gray) -> float:
+    """Fog/visibility estimate from a grayscale frame (numpy array).
+    Fog and haze destroy local contrast, so gradient energy collapses.
+    Returns mean squared gradient; low = foggy/blurry/dark-flat.
+    Calibrate FOG_THRESHOLD against your own room footage."""
+    import numpy as np
+    g = gray.astype("float32")
+    dx = np.diff(g, axis=1)
+    dy = np.diff(g, axis=0)
+    return float((dx * dx).mean() + (dy * dy).mean())
+
+
+FOG_THRESHOLD = 120.0   # below this: poor visibility, cap speed
+FOG_SPEED_CAP = 170
+
+
+def shake_score(prev_gray, gray) -> float:
+    """Bad-road proxy: mean absolute frame difference. Violent,
+    sustained shake = rough surface (or someone kicked the car).
+    Reaction is the same either way: slow down."""
+    import numpy as np
+    if prev_gray is None or prev_gray.shape != gray.shape:
+        return 0.0
+    return float(np.abs(gray.astype("int16") -
+                        prev_gray.astype("int16")).mean())
+
+
+SHAKE_THRESHOLD = 28.0
+SHAKE_SPEED_CAP = 160
 
 
 class Ema:
@@ -293,6 +329,14 @@ def main() -> None:
     ap.add_argument("--model", default="yolov8n.pt",
                     help="YOLO weights: yolov8n.pt fast, yolov8s.pt "
                          "more accurate in poor light (slower)")
+    ap.add_argument("--watch", default="phone",
+                    help="comma list of COCO names to alert on "
+                         "(phone, laptop, book, cup, bottle...)")
+    ap.add_argument("--record", action="store_true",
+                    help="record the annotated stream to an .mp4 file")
+    ap.add_argument("--snapshots", action="store_true",
+                    help="save key-moment snapshots (acquired/lost/"
+                         "obstacle/watched object) to snapshots/")
     ap.add_argument("--enhance", action="store_true",
                     help="brighten dark frames (gamma + CLAHE) before "
                          "detection")
@@ -315,6 +359,13 @@ def main() -> None:
     cx_ema, h_ema = Ema(), Ema()
     pd = PdSteering()
     target_hist = None        # appearance fingerprint for re-id
+    watch_ids = {cid for cid, name in COCO_NAMES.items()
+                 if name in {s.strip() for s in args.watch.split(",")}}
+    writer = None
+    prev_gray, prev_state = None, None
+    import os
+    if args.snapshots:
+        os.makedirs("snapshots", exist_ok=True)
     fps, fps_count, fps_since = 0.0, 0, time.time()
 
     while True:
@@ -330,7 +381,8 @@ def main() -> None:
         detect_frame = enhance(frame) if args.enhance else frame
         # People (class 0) plus obstacle classes in one pass.
         results = model(detect_frame,
-                        classes=[0] + sorted(OBSTACLE_CLASSES),
+                        classes=sorted({0} | set(OBSTACLE_CLASSES)
+                                       | watch_ids),
                         conf=args.conf, verbose=False)[0]
         people, obstacles = [], []
         for box in results.boxes:
@@ -343,6 +395,13 @@ def main() -> None:
                               (160, 160, 160), 1)   # other people: grey
             else:
                 obstacles.append((cls, *norm))
+                if cls in watch_ids:
+                    cv2.rectangle(frame, (int(x1), int(y1)),
+                                  (int(x2), int(y2)), (255, 0, 255), 2)
+                    cv2.putText(frame, COCO_NAMES[cls].upper(),
+                                (int(x1), int(y1) - 6),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.8,
+                                (255, 0, 255), 2)
         preferred = None
         if tracker.centre is None and target_hist and len(people) > 1:
             # Re-identification: after a loss, prefer the person whose
@@ -395,10 +454,35 @@ def main() -> None:
             cv2.putText(frame, reason, (20, 40),
                         cv2.FONT_HERSHEY_SIMPLEX, 1.0,
                         (0, 165, 255) if cmd != "S" else (0, 0, 255), 2)
-        if cmd in ("L", "R") and chosen is not None:
-            speed = pd.speed(last_offset or 0.0)
         state = ("FOLLOW" if chosen is not None else
                  "LOST" if cmd != "S" else "WAIT")
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        vis = visibility_score(gray)
+        shake = shake_score(prev_gray, gray)
+        prev_gray = gray
+        if vis < FOG_THRESHOLD:
+            speed = min(speed, FOG_SPEED_CAP)
+            cv2.putText(frame, f"LOW VISIBILITY (fog?) {vis:.0f}",
+                        (20, 145), cv2.FONT_HERSHEY_SIMPLEX, 0.8,
+                        (0, 165, 255), 2)
+        if shake > SHAKE_THRESHOLD and cmd in ("F", "G", "H"):
+            speed = min(speed, SHAKE_SPEED_CAP)
+            cv2.putText(frame, f"ROUGH SURFACE? shake {shake:.0f}",
+                        (20, 175), cv2.FONT_HERSHEY_SIMPLEX, 0.8,
+                        (0, 165, 255), 2)
+        if args.snapshots and state != prev_state and prev_state:
+            stamp = time.strftime("%H%M%S")
+            cv2.imwrite(f"snapshots/{stamp}_{prev_state}_to_{state}.jpg",
+                        frame)
+        prev_state = state
+        if args.record:
+            if writer is None:
+                writer = cv2.VideoWriter(
+                    time.strftime("follow_%Y%m%d_%H%M%S.mp4"),
+                    cv2.VideoWriter_fourcc(*"mp4v"), 15, (w, h))
+            writer.write(frame)
+        if cmd in ("L", "R") and chosen is not None:
+            speed = pd.speed(last_offset or 0.0)
         cv2.putText(frame, state, (w - 150, 40),
                     cv2.FONT_HERSHEY_SIMPLEX, 1.0, (255, 255, 0), 2)
         # Smoothing: a new direction must repeat once before it replaces
