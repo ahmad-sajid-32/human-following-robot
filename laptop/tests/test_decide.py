@@ -107,6 +107,18 @@ def test_shake_detects_jump():
     assert shake_score(a, b) == 90
     assert shake_score(a, a) == 0
 
+
+from person_follow import pothole_reaction
+
+def test_pothole_clear():
+    assert pothole_reaction([])[0] is None
+    assert pothole_reaction([(0.02, 0.6, 0.15, 0.9)])[0] is None
+def test_pothole_stop_when_immediate():
+    assert pothole_reaction([(0.3, 0.6, 0.75, 0.98)])[0] == "stop"
+def test_pothole_steers_away():
+    assert pothole_reaction([(0.32, 0.55, 0.5, 0.8)])[0] == "arc-right"
+    assert pothole_reaction([(0.52, 0.55, 0.68, 0.8)])[0] == "arc-left"
+
 if __name__ == "__main__":
     for fn in [v for k, v in sorted(globals().items()) if k.startswith("test_")]:
         fn(); print("PASS", fn.__name__)
