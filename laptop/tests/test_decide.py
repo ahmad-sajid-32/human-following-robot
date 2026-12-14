@@ -30,7 +30,8 @@ from person_follow import TargetTracker, obstacle_in_path
 def test_sensor_distance_stops():
     assert decide(0.5, 0.2, dist_cm=45) == ("S", 0)
 def test_sensor_distance_too_close_backs():
-    assert decide(0.5, 0.2, dist_cm=20)[0] == "B"
+    # Tall box + close sensor = the person really is too close
+    assert decide(0.5, 0.85, dist_cm=20)[0] == "B"
 def test_sensor_distance_far_fast():
     assert decide(0.5, 0.6, dist_cm=200)[0] == "F"
 def test_tracker_locks_one_person():
@@ -44,6 +45,24 @@ def test_tracker_locks_one_person():
 def test_obstacle_in_corridor():
     assert obstacle_in_path([(56, 0.4, 0.4, 0.65, 0.95)]) == "chair"
     assert obstacle_in_path([(56, 0.02, 0.4, 0.2, 0.95)]) is None
+
+
+from person_follow import decide_explain
+
+def test_obstacle_at_sensor_not_person():
+    # Sensor says 12 cm but person box is small (person far behind a box)
+    cmd, _, why = decide_explain(0.5, 0.25, dist_cm=12,
+                                 sensors={"F":12,"B":200,"L":200,"R":200})
+    assert cmd == "S" and "obstacle" in why
+def test_obstacle_arcs_to_freer_side():
+    cmd, _, why = decide_explain(0.5, 0.25, dist_cm=40,
+                                 sensors={"F":40,"B":200,"L":250,"R":60})
+    assert cmd == "G"
+def test_person_really_close_still_backs():
+    # Sensor close AND box tall: it really is the person
+    cmd, _, _ = decide_explain(0.5, 0.85, dist_cm=20,
+                               sensors={"F":20,"B":200,"L":200,"R":200})
+    assert cmd == "B"
 
 if __name__ == "__main__":
     for fn in [v for k, v in sorted(globals().items()) if k.startswith("test_")]:

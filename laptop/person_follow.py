@@ -61,35 +61,64 @@ def send(cmd: str, speed: int) -> None:
 DIST_TOO_CLOSE = 30     # back away
 DIST_STOP = 55          # at following distance: stop
 DIST_FAST = 110         # beyond this: drive fast
+FRONT_BLOCK_CM = 18     # sensor this close + person far = obstacle
 
 
 def decide(cx: float, height_frac: float,
-           dist_cm: float | None = None) -> tuple[str, int]:
+           dist_cm: float | None = None,
+           sensors: dict | None = None) -> tuple[str, int]:
+    cmd, speed, _ = decide_explain(cx, height_frac, dist_cm, sensors)
+    return cmd, speed
+
+
+def decide_explain(cx: float, height_frac: float,
+                   dist_cm: float | None = None,
+                   sensors: dict | None = None) -> tuple[str, int, str]:
     """cx: person centre x as 0..1 of frame width. Returns (command, speed).
 
     dist_cm: real front-sensor distance when available (preferred);
     otherwise distance is estimated from box height (tall = close)."""
     offset = cx - 0.5
     have_dist = dist_cm is not None and dist_cm < 400
+    # --- sensor/camera fusion ---
+    # The front sensor measures WHATEVER is in front of it, not
+    # necessarily the person: a box below the camera's view, a table
+    # leg, a pet. Cross-check against the camera's own distance
+    # estimate from box height. If the sensor is far closer than the
+    # person can be, something else is in the way: stop and steer
+    # toward the freer side (left/right sensors), never reverse --
+    # reversing assumes the PERSON is too close.
+    if have_dist and dist_cm < DIST_STOP:
+        est_cm = 55.0 / max(height_frac, 0.05) * STOP_FRAC
+        if dist_cm < 0.55 * est_cm and height_frac < 0.45:
+            left = (sensors or {}).get("L", 999)
+            right = (sensors or {}).get("R", 999)
+            if dist_cm < FRONT_BLOCK_CM:
+                return "S", 0, "obstacle at sensor (not the person)"
+            if left > right + 20:
+                return "G", SPEED_SLOW, "obstacle ahead, arcing left"
+            if right > left + 20:
+                return "H", SPEED_SLOW, "obstacle ahead, arcing right"
+            return "S", 0, "obstacle ahead, both sides tight"
     if have_dist and dist_cm < DIST_TOO_CLOSE:
-        return "B", SPEED_SLOW            # too close: back away
+        return "B", SPEED_SLOW, "person too close (sensor)"
     if not have_dist and height_frac > CLOSE_FRAC:
-        return "B", SPEED_SLOW
+        return "B", SPEED_SLOW, "person too close (camera)"
     if offset < -TURN_ZONE:
-        return "L", SPEED_TURN            # frame edge: turn in place
+        return "L", SPEED_TURN, "person at left edge"
     if offset > TURN_ZONE:
-        return "R", SPEED_TURN
+        return "R", SPEED_TURN, "person at right edge"
     at_distance = (dist_cm <= DIST_STOP) if have_dist \
         else (height_frac > STOP_FRAC)
     if at_distance and abs(offset) <= CENTRE_ZONE:
-        return "S", 0                     # centred, good distance: stop
+        return "S", 0, "at following distance"
     far = (dist_cm > DIST_FAST) if have_dist else (height_frac < FAR_FRAC)
     speed = SPEED_FAST if far else SPEED_SLOW
     if offset < -CENTRE_ZONE:
-        return "G", speed                 # arc forward-left (keeps moving)
+        return "G", speed, "arc forward-left"
     if offset > CENTRE_ZONE:
-        return "H", speed                 # arc forward-right
-    return "F", speed                     # centred, far: follow
+        return "H", speed, "arc forward-right"
+    return "F", speed, "following"
 
 
 # COCO classes treated as obstacles when they block the drive corridor.
@@ -257,7 +286,10 @@ def main() -> None:
                               chosen[2] * w, chosen[3] * h)
             cx = ((x1 + x2) / 2) / w
             height_frac = (y2 - y1) / h
-            cmd, speed = decide(cx, height_frac, sensors.front())
+            cmd, speed, reason = decide_explain(
+                cx, height_frac, sensors.front(), sensors.distances)
+            cv2.putText(frame, reason, (20, 115),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255), 2)
             if blocking and cmd in ("F", "G", "H"):
                 cmd, speed = "S", 0       # obstacle ahead: wait, sensors
                 cv2.putText(frame, f"obstacle: {blocking}", (20, 80),
