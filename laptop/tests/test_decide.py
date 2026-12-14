@@ -15,10 +15,14 @@ def test_centred_close_stop():
     assert decide(0.5, 0.6) == ("S", 0)
 def test_too_close_back():
     assert decide(0.5, 0.9)[0] == "B"
-def test_left_turns_left():
-    assert decide(0.1, 0.4)[0] == "L"
-def test_right_turns_right():
-    assert decide(0.9, 0.4)[0] == "R"
+def test_far_left_turns_in_place():
+    assert decide(0.05, 0.4)[0] == "L"
+def test_far_right_turns_in_place():
+    assert decide(0.95, 0.4)[0] == "R"
+def test_left_arcs_forward():
+    assert decide(0.25, 0.4)[0] == "G"
+def test_right_arcs_forward():
+    assert decide(0.75, 0.4)[0] == "H"
 
 if __name__ == "__main__":
     for fn in [v for k, v in sorted(globals().items()) if k.startswith("test_")]:

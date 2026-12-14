@@ -37,6 +37,9 @@ STREAM_URL = "http://192.168.4.1:81/stream"
 
 # ---- tuning (adjust after first real test) ----
 CENTRE_ZONE = 0.18     # person centre within +-18% of frame centre = centred
+TURN_ZONE = 0.35       # beyond +-35% the person is at the frame edge:
+                       # turn in place; between zones, arc (G/H) so the
+                       # car keeps moving forward while correcting
 CLOSE_FRAC = 0.75      # person taller than 75% of frame = too close, back up
 STOP_FRAC = 0.55       # taller than 55% = at following distance, stop
 FAR_FRAC = 0.30        # shorter than 30% = far, drive faster
@@ -58,14 +61,36 @@ def decide(cx: float, height_frac: float) -> tuple[str, int]:
     offset = cx - 0.5
     if height_frac > CLOSE_FRAC:
         return "B", SPEED_SLOW            # too close: back away
-    if offset < -CENTRE_ZONE:
-        return "L", SPEED_TURN            # person on the left: turn left
-    if offset > CENTRE_ZONE:
-        return "R", SPEED_TURN            # person on the right: turn right
-    if height_frac > STOP_FRAC:
+    if offset < -TURN_ZONE:
+        return "L", SPEED_TURN            # frame edge: turn in place
+    if offset > TURN_ZONE:
+        return "R", SPEED_TURN
+    if height_frac > STOP_FRAC and abs(offset) <= CENTRE_ZONE:
         return "S", 0                     # centred, good distance: stop
     speed = SPEED_FAST if height_frac < FAR_FRAC else SPEED_SLOW
+    if offset < -CENTRE_ZONE:
+        return "G", speed                 # arc forward-left (keeps moving)
+    if offset > CENTRE_ZONE:
+        return "H", speed                 # arc forward-right
     return "F", speed                     # centred, far: follow
+
+
+_clahe = None
+
+
+def enhance(frame):
+    """Brighten a dark frame for detection: gamma lift + CLAHE contrast
+    on the lightness channel. Display still shows the original frame."""
+    global _clahe
+    import numpy as np
+    gamma = np.array([((i / 255.0) ** 0.55) * 255 for i in range(256)],
+                     dtype="uint8")
+    bright = cv2.LUT(frame, gamma)
+    lab = cv2.cvtColor(bright, cv2.COLOR_BGR2LAB)
+    if _clahe is None:
+        _clahe = cv2.createCLAHE(clipLimit=2.5, tileGridSize=(8, 8))
+    lab[:, :, 0] = _clahe.apply(lab[:, :, 0])
+    return cv2.cvtColor(lab, cv2.COLOR_LAB2BGR)
 
 
 def main() -> None:
@@ -77,10 +102,16 @@ def main() -> None:
                     help="slowly turn to search when the person is lost "
                          "(needs left/right pairing; default: wait still)")
     ap.add_argument("--conf", type=float, default=0.45,
-                    help="YOLO confidence threshold")
+                    help="YOLO confidence threshold (try 0.3 in the dark)")
+    ap.add_argument("--model", default="yolov8n.pt",
+                    help="YOLO weights: yolov8n.pt fast, yolov8s.pt "
+                         "more accurate in poor light (slower)")
+    ap.add_argument("--enhance", action="store_true",
+                    help="brighten dark frames (gamma + CLAHE) before "
+                         "detection")
     args = ap.parse_args()
     CAR, STREAM_URL = args.car.rstrip("/"), args.stream
-    model = YOLO("yolov8n.pt")
+    model = YOLO(args.model)
     cap = cv2.VideoCapture(STREAM_URL)
     if not cap.isOpened():
         print(f"Cannot open {STREAM_URL}")
@@ -103,7 +134,9 @@ def main() -> None:
             continue
 
         h, w = frame.shape[:2]
-        results = model(frame, classes=[0], conf=args.conf, verbose=False)[0]
+        detect_frame = enhance(frame) if args.enhance else frame
+        results = model(detect_frame, classes=[0], conf=args.conf,
+                        verbose=False)[0]
 
         best = None  # largest person box wins (closest person)
         for box in results.boxes:
