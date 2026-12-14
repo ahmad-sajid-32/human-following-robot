@@ -73,6 +73,11 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Human Following Robot - laptop brain")
     ap.add_argument("--car", default=CAR, help="car base URL (or simulator)")
     ap.add_argument("--stream", default=STREAM_URL, help="MJPEG stream URL")
+    ap.add_argument("--search", action="store_true",
+                    help="slowly turn to search when the person is lost "
+                         "(needs left/right pairing; default: wait still)")
+    ap.add_argument("--conf", type=float, default=0.45,
+                    help="YOLO confidence threshold")
     args = ap.parse_args()
     CAR, STREAM_URL = args.car.rstrip("/"), args.stream
     model = YOLO("yolov8n.pt")
@@ -85,6 +90,8 @@ def main() -> None:
     print("Following started. Press q in the video window to stop.")
     last_cmd_time = 0.0
     lost_since = None
+    stable_cmd, pending_cmd, pending_count = "S", None, 0
+    fps, fps_count, fps_since = 0.0, 0, time.time()
 
     while True:
         ok, frame = cap.read()
@@ -96,7 +103,7 @@ def main() -> None:
             continue
 
         h, w = frame.shape[:2]
-        results = model(frame, classes=[0], conf=0.45, verbose=False)[0]
+        results = model(frame, classes=[0], conf=args.conf, verbose=False)[0]
 
         best = None  # largest person box wins (closest person)
         for box in results.boxes:
@@ -116,12 +123,36 @@ def main() -> None:
             cv2.putText(frame, f"{cmd} {speed}", (int(x1), int(y1) - 8),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 0), 2)
         else:
-            # No person: stop and wait (do not wander).
-            cmd, speed = "S", 0
             if lost_since is None:
                 lost_since = now
-            cv2.putText(frame, "no person", (20, 40),
-                        cv2.FONT_HERSHEY_SIMPLEX, 1.0, (0, 0, 255), 2)
+            if args.search and now - lost_since > 3.0:
+                cmd, speed = "L", SPEED_TURN   # slow search turn
+                cv2.putText(frame, "searching...", (20, 40),
+                            cv2.FONT_HERSHEY_SIMPLEX, 1.0, (0, 165, 255), 2)
+            else:
+                # No person: stop and wait (do not wander).
+                cmd, speed = "S", 0
+                cv2.putText(frame, "no person", (20, 40),
+                            cv2.FONT_HERSHEY_SIMPLEX, 1.0, (0, 0, 255), 2)
+        # Smoothing: a new direction must repeat once before it replaces
+        # the current one, so single-frame detection jitter cannot jerk
+        # the car. Stop/back always apply immediately (safety first).
+        if cmd in ("S", "B") or cmd == stable_cmd:
+            stable_cmd, pending_cmd, pending_count = cmd, None, 0
+        elif cmd == pending_cmd:
+            pending_count += 1
+            if pending_count >= 1:
+                stable_cmd, pending_cmd, pending_count = cmd, None, 0
+            else:
+                cmd, speed = stable_cmd, SPEED_SLOW if stable_cmd != "S" else 0
+        else:
+            pending_cmd, pending_count = cmd, 0
+            cmd, speed = stable_cmd, SPEED_SLOW if stable_cmd != "S" else 0
+        fps_count += 1
+        if now - fps_since >= 1.0:
+            fps, fps_count, fps_since = fps_count / (now - fps_since), 0, now
+        cv2.putText(frame, f"{fps:.0f} fps", (20, h - 16),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 0), 2)
 
         if now - last_cmd_time >= CMD_EVERY:
             send(cmd, speed)

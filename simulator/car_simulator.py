@@ -58,6 +58,14 @@ class Car:
         self.person_x, self.person_y = 380.0, 225.0
         self.blocked = False
         self.chan_a = self.chan_b = 0
+        self.auto_walk = False
+        self.walk_target = (450.0, 120.0)
+        self.events = []
+        self.trail = []
+
+    def log(self, msg):
+        stamp = time.strftime("%H:%M:%S")
+        self.events = ([f"{stamp} {msg}"] + self.events)[:8]
 
     # --- firmware applyDrive(), translated 1:1 ---
     def channels(self):
@@ -127,15 +135,19 @@ class Car:
         with self.lock:
             if time.time() - self.last_cmd > CMD_TIMEOUT and self.cmd != "S":
                 self.cmd, self.speed = "S", 0     # watchdog stop
+                self.log("watchdog stop (no command for 600 ms)")
             a, b = self.channels()
             dist_f, dist_b, _, _ = self.distances()
             self.blocked = False
+            was_blocked = self.blocked
             if a > 0 and b > 0 and dist_f < FRONT_STOP_CM:
                 a = b = 0
                 self.blocked = True
             if a < 0 and b < 0 and dist_b < BACK_STOP_CM:
                 a = b = 0
                 self.blocked = True
+            if self.blocked and not was_blocked:
+                self.log(f"safety block (F={dist_f} B={dist_b} cm)")
             self.chan_a, self.chan_b = a, b
             va = a / 255.0 * MAX_SPEED_CMS
             vb = b / 255.0 * MAX_SPEED_CMS
@@ -152,6 +164,21 @@ class Car:
                 self.y += math.sin(self.heading) * v * dt
             self.x = min(max(self.x, 20), ROOM_W - 20)
             self.y = min(max(self.y, 20), ROOM_H - 20)
+            if not self.trail or math.hypot(self.x - self.trail[-1][0],
+                                            self.y - self.trail[-1][1]) > 8:
+                self.trail = (self.trail + [[round(self.x), round(self.y)]])[-120:]
+            if self.auto_walk:
+                tx, ty = self.walk_target
+                dx, dy = tx - self.x if False else tx - self.person_x, ty - self.person_y
+                d = math.hypot(dx, dy)
+                if d < 12:
+                    import random
+                    self.walk_target = (random.uniform(60, ROOM_W - 60),
+                                        random.uniform(60, ROOM_H - 60))
+                else:
+                    step = 38 * dt     # person walks ~38 cm/s
+                    self.person_x += dx / d * step
+                    self.person_y += dy / d * step
 
 
 CAR = Car()
@@ -235,9 +262,11 @@ button.on{background:#2a6;color:#fff}</style></head><body>
 Pairing:
 <button data-p='FRONT_REAR'>Front/Rear (straight only)</button>
 <button data-p='LEFT_RIGHT'>Left/Right (turn)</button>
-<button data-p='DIAGONAL'>Diagonal (strafe)</button></p>
+<button data-p='DIAGONAL'>Diagonal (strafe)</button>
+<button id='walk'>Person auto-walk: off</button>
+<button id='reset'>Reset car</button></p>
 <canvas id='c' width='600' height='450'></canvas>
-<p id='info'></p>
+<p id='info'></p><pre id='events' style='color:#555'></pre>
 <script>
 const cv=document.getElementById('c'),ctx=cv.getContext('2d');let st=null,drag=false;
 document.querySelectorAll('button[data-p]').forEach(b=>b.onclick=()=>
@@ -252,20 +281,30 @@ addEventListener('pointerup',()=>drag=false);
 setInterval(()=>fetch('/sim/state').then(r=>r.json()).then(j=>{st=j;draw();}),100);
 function draw(){if(!st)return;ctx.clearRect(0,0,600,450);
 ctx.fillStyle='#bbb';st.obstacles.forEach(o=>ctx.fillRect(o[0],o[1],o[2],o[3]));
+ctx.strokeStyle='#9cf';ctx.beginPath();
+st.trail.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));ctx.stroke();
 ctx.fillStyle='#1e5ac8';ctx.beginPath();
 ctx.arc(st.person[0],st.person[1],15,0,7);ctx.fill();
 ctx.save();ctx.translate(st.x,st.y);ctx.rotate(st.heading);
 ctx.fillStyle=st.blocked?'#c00':'#222';ctx.fillRect(-22,-14,44,28);
 ctx.fillStyle='#2a6';ctx.fillRect(14,-4,10,8);ctx.restore();
-ctx.strokeStyle='#fa0';ctx.beginPath();ctx.moveTo(st.x,st.y);
-ctx.lineTo(st.x+Math.cos(st.heading)*Math.min(st.F,200),
-st.y+Math.sin(st.heading)*Math.min(st.F,200));ctx.stroke();
+[[0,st.F,'#fa0'],[Math.PI,st.B,'#ccc'],[-Math.PI/2,st.L,'#ccc'],[Math.PI/2,st.R,'#ccc']]
+.forEach(([off,d,col])=>{ctx.strokeStyle=col;ctx.beginPath();ctx.moveTo(st.x,st.y);
+ctx.lineTo(st.x+Math.cos(st.heading+off)*Math.min(d,200),
+st.y+Math.sin(st.heading+off)*Math.min(d,200));ctx.stroke();});
 document.getElementById('info').textContent=
 'cmd '+st.cmd+' speed '+st.speed+' channels A='+st.chanA+' B='+st.chanB+
 ' | F '+st.F+' B '+st.B+' L '+st.L+' R '+st.R+' cm'+
 (st.blocked?' | SAFETY BLOCK':'');
 document.querySelectorAll('button[data-p]').forEach(b=>
-b.className=b.dataset.p==st.pairing?'on':'');}
+b.className=b.dataset.p==st.pairing?'on':'');
+document.getElementById('events').textContent=st.events.join('\n');
+document.getElementById('walk').textContent=
+'Person auto-walk: '+(st.autoWalk?'on':'off');
+document.getElementById('walk').className=st.autoWalk?'on':'';}
+document.getElementById('walk').onclick=()=>
+fetch('/sim/autowalk?on='+(st&&st.autoWalk?0:1));
+document.getElementById('reset').onclick=()=>fetch('/sim/reset');
 </script></body></html>"""
 
 DASHBOARD_PAGE = SIM_PAGE  # replaced below from firmware-style template
@@ -285,7 +324,7 @@ main{display:grid;grid-template-columns:2fr 1fr;gap:16px;padding:16px;max-width:
 .body{padding:16px}img{width:100%;display:block;background:#111}
 .drive{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;max-width:320px;margin:auto}
 button{padding:14px 0;font-size:15px;border:1px solid #ccc;border-radius:6px;background:#fff;cursor:pointer;touch-action:none;user-select:none}
-.stop{background:#d32f2f;color:#fff}.fwd{grid-column:2}.bck{grid-column:2}
+.stop{background:#d32f2f;color:#fff}.fwd{grid-column:2}.bck{grid-column:2}.lft{grid-column:1}.stp{grid-column:2}.rgt{grid-column:3}
 .big{font-size:28px}.danger{color:#c00;font-weight:bold}
 @media(max-width:760px){main{grid-template-columns:1fr}}</style></head><body>
 <header><h1><span class='logo'>T</span>Mini Tesla Dashboard</h1><div id='conn'>Simulator</div></header>
@@ -295,8 +334,8 @@ button{padding:14px 0;font-size:15px;border:1px solid #ccc;border-radius:6px;bac
 <div class='body'><span class='big' id='distF'>--</span> cm
 &nbsp; <span id='sensors'></span></div></div></div>
 <div><div class='card'><h2>Drive</h2><div class='body'><div class='drive'>
-<button class='fwd' data-cmd='F'>Forward</button><button data-cmd='L'>Left</button>
-<button class='stop' data-cmd='S'>Stop</button><button data-cmd='R'>Right</button>
+<button class='fwd' data-cmd='F'>Forward</button><button class='lft' data-cmd='L'>Left</button>
+<button class='stp stop' data-cmd='S'>Stop</button><button class='rgt' data-cmd='R'>Right</button>
 <button class='bck' data-cmd='B'>Back</button></div>
 <p>Speed <span id='speedval'>200</span>
 <input type='range' id='speed' min='80' max='255' value='200' style='width:100%'></p>
@@ -378,13 +417,24 @@ class Handler(BaseHTTPRequestHandler):
                          "chanA": CAR.chan_a, "chanB": CAR.chan_b,
                          "blocked": CAR.blocked, "pairing": CAR.pairing,
                          "person": [CAR.person_x, CAR.person_y],
-                         "obstacles": OBSTACLES,
+                         "obstacles": OBSTACLES, "events": CAR.events, "trail": CAR.trail, "autoWalk": CAR.auto_walk,
                          "F": f, "B": b, "L": l, "R": r}
             self.send_body(json.dumps(state), "application/json")
         elif u.path == "/sim/person":
             with CAR.lock:
                 CAR.person_x = float(q.get("x", CAR.person_x))
                 CAR.person_y = float(q.get("y", CAR.person_y))
+            self.send_body("{}")
+        elif u.path == "/sim/reset":
+            with CAR.lock:
+                CAR.x, CAR.y, CAR.heading = 150.0, 225.0, 0.0
+                CAR.cmd, CAR.speed, CAR.trail = "S", 0, []
+                CAR.log("car reset")
+            self.send_body("{}")
+        elif u.path == "/sim/autowalk":
+            with CAR.lock:
+                CAR.auto_walk = q.get("on") == "1"
+                CAR.log("person auto-walk " + ("on" if CAR.auto_walk else "off"))
             self.send_body("{}")
         elif u.path == "/sim/pairing":
             with CAR.lock:

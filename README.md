@@ -58,6 +58,18 @@ buttons identify the pairing without opening the car.
 
 ## Quick start
 
+### Python environment (venv)
+```
+py -m venv .venv
+.venv\Scripts\Activate.ps1
+py -m pip install --upgrade pip
+pip install -r laptop/requirements.txt
+```
+If PowerShell blocks activation once:
+`Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, then activate again.
+The simulator itself needs no packages; the venv is for the laptop
+follower (YOLO/OpenCV) and simulator `--webcam` mode.
+
 ### Simulator (no hardware)
 ```
 py simulator/car_simulator.py
