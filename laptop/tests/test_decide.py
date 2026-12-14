@@ -79,6 +79,20 @@ def test_turn_speed_proportional():
     _, fast, _ = decide_explain(0.01, 0.4)   # at the very edge
     assert slow < fast
 
+
+from person_follow import Ema, PdSteering, histogram_distance
+
+def test_ema_smooths_jitter():
+    e = Ema(0.5); e.update(0.5)
+    assert abs(e.update(0.9) - 0.7) < 1e-9
+def test_pd_speed_within_bounds():
+    pd = PdSteering()
+    assert 150 <= pd.speed(0.4) <= 220
+    assert 150 <= pd.speed(0.36) <= 220
+def test_histogram_same_person_closer():
+    a = [0.5, 0.5, 0.0]; b = [0.48, 0.52, 0.0]; c = [0.0, 0.1, 0.9]
+    assert histogram_distance(a, b) < histogram_distance(a, c)
+
 if __name__ == "__main__":
     for fn in [v for k, v in sorted(globals().items()) if k.startswith("test_")]:
         fn(); print("PASS", fn.__name__)

@@ -132,6 +132,35 @@ OBSTACLE_CLASSES = {56: "chair", 57: "couch", 58: "plant", 60: "table",
                     73: "book", 74: "clock", 75: "vase"}
 
 
+class Ema:
+    """Exponential moving average: smooths jittery detection centres.
+    Standard in tracking pipelines (lightweight Kalman substitute)."""
+    def __init__(self, alpha=0.45):
+        self.alpha, self.value = alpha, None
+    def update(self, x):
+        self.value = x if self.value is None else \
+            self.alpha * x + (1 - self.alpha) * self.value
+        return self.value
+
+
+class PdSteering:
+    """PD turn controller: proportional to centre error, derivative
+    term brakes the turn as the error shrinks (anti-overshoot)."""
+    def __init__(self, kp=520.0, kd=260.0):
+        self.kp, self.kd, self.prev = kp, kd, None
+    def speed(self, offset, dt=0.1):
+        deriv = 0.0 if self.prev is None else (offset - self.prev) / dt
+        self.prev = offset
+        out = self.kp * abs(offset) - self.kd * deriv * (1 if offset > 0 else -1)
+        return int(max(SPEED_TURN_SLOW, min(SPEED_TURN, out)))
+
+
+def histogram_distance(a, b):
+    """Chi-square-ish distance between two normalised colour histograms
+    (appearance fingerprint of the locked person's clothing)."""
+    return sum((x - y) ** 2 / (x + y + 1e-9) for x, y in zip(a, b))
+
+
 def lost_command(seconds_lost: float, last_offset: float | None,
                  search: bool = False) -> tuple[str, int, str]:
     """What to do when the person is not in frame.
@@ -163,15 +192,18 @@ class TargetTracker:
         self.lost = 0
         self.lost_limit = lost_limit
 
-    def update(self, boxes):
-        """boxes: list of (x1,y1,x2,y2) normalised 0..1. Returns the
-        chosen box or None."""
+    def update(self, boxes, preferred=None):
+        """boxes: list of (x1,y1,x2,y2) normalised 0..1. `preferred`
+        is an index chosen by appearance re-id after a loss.
+        Returns the chosen box or None."""
         if not boxes:
             self.lost += 1
             if self.lost > self.lost_limit:
                 self.centre = None
             return None
-        if self.centre is None:
+        if self.centre is None and preferred is not None:
+            chosen = boxes[preferred]
+        elif self.centre is None:
             chosen = max(boxes, key=lambda b: (b[2]-b[0]) * (b[3]-b[1]))
         else:
             cx, cy = self.centre
@@ -208,11 +240,18 @@ class SensorPoller:
         self._thread.start()
 
     def _run(self, car_url):
+        history = {k: [] for k in "FBLR"}
         while not self._stop:
             try:
                 r = requests.get(f"{car_url}/status", timeout=0.5)
                 d = r.json()
-                self.distances = {k: d.get(k, 999) for k in "FBLR"}
+                # Median of last 3: kills single-frame ultrasonic spikes
+                # (false echoes) without adding real lag.
+                out = {}
+                for k in "FBLR":
+                    history[k] = (history[k] + [d.get(k, 999)])[-3:]
+                    out[k] = sorted(history[k])[len(history[k]) // 2]
+                self.distances = out
             except Exception:
                 self.distances = None
             time.sleep(0.2)       # 5 Hz is plenty for following
@@ -273,6 +312,9 @@ def main() -> None:
     tracker = TargetTracker()
     sensors = SensorPoller(CAR)
     last_offset, last_seen_at = None, 0.0
+    cx_ema, h_ema = Ema(), Ema()
+    pd = PdSteering()
+    target_hist = None        # appearance fingerprint for re-id
     fps, fps_count, fps_since = 0.0, 0, time.time()
 
     while True:
@@ -301,16 +343,37 @@ def main() -> None:
                               (160, 160, 160), 1)   # other people: grey
             else:
                 obstacles.append((cls, *norm))
-        chosen = tracker.update(people)
+        preferred = None
+        if tracker.centre is None and target_hist and len(people) > 1:
+            # Re-identification: after a loss, prefer the person whose
+            # clothing colours match the locked target's fingerprint.
+            best_d = None
+            for i, (nx1, ny1, nx2, ny2) in enumerate(people):
+                crop = frame[int(ny1*h):int(ny2*h), int(nx1*w):int(nx2*w)]
+                if not crop.size:
+                    continue
+                hist = cv2.calcHist([crop], [0, 1, 2], None,
+                                    [8, 8, 8], [0, 256] * 3).flatten()
+                hist = (hist / (hist.sum() + 1e-9)).tolist()
+                d = histogram_distance(hist, target_hist)
+                if best_d is None or d < best_d:
+                    best_d, preferred = d, i
+        chosen = tracker.update(people, preferred)
         blocking = obstacle_in_path(obstacles)
 
         now = time.time()
         if chosen is not None:
             x1, y1, x2, y2 = (chosen[0] * w, chosen[1] * h,
                               chosen[2] * w, chosen[3] * h)
-            cx = ((x1 + x2) / 2) / w
-            height_frac = (y2 - y1) / h
+            cx = cx_ema.update(((x1 + x2) / 2) / w)
+            height_frac = h_ema.update((y2 - y1) / h)
             last_offset, last_seen_at = cx - 0.5, now
+            # Refresh appearance fingerprint (shirt colour histogram)
+            crop = frame[int(y1):int(y2), int(x1):int(x2)]
+            if crop.size:
+                hist = cv2.calcHist([crop], [0, 1, 2], None,
+                                    [8, 8, 8], [0, 256] * 3).flatten()
+                target_hist = (hist / (hist.sum() + 1e-9)).tolist()
             cmd, speed, reason = decide_explain(
                 cx, height_frac, sensors.front(), sensors.distances)
             cv2.putText(frame, reason, (20, 115),
@@ -332,6 +395,12 @@ def main() -> None:
             cv2.putText(frame, reason, (20, 40),
                         cv2.FONT_HERSHEY_SIMPLEX, 1.0,
                         (0, 165, 255) if cmd != "S" else (0, 0, 255), 2)
+        if cmd in ("L", "R") and chosen is not None:
+            speed = pd.speed(last_offset or 0.0)
+        state = ("FOLLOW" if chosen is not None else
+                 "LOST" if cmd != "S" else "WAIT")
+        cv2.putText(frame, state, (w - 150, 40),
+                    cv2.FONT_HERSHEY_SIMPLEX, 1.0, (255, 255, 0), 2)
         # Smoothing: a new direction must repeat once before it replaces
         # the current one, so single-frame detection jitter cannot jerk
         # the car. Stop/back always apply immediately (safety first).
