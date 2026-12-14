@@ -1,0 +1,433 @@
+// 07_esp32cam_car_firmware.ino — Human Following Robot (FINAL architecture)
+// ESP32-CAM is the ONLY controller. No Arduino UNO, no stock board.
+//   - Streams camera video over WiFi to the laptop (person detection there)
+//   - Receives drive commands from the laptop over WiFi
+//   - Reads 4x HC-SR04 (Front/Back/Left/Right) and BLOCKS unsafe moves
+//   - Stops by itself if commands stop arriving (WiFi drop = safe stop)
+//
+// WIRING (from the connection diagrams):
+//   L298N IN1 <- IO14, IN2 <- IO15   (channel A)
+//   L298N IN3 <- IO13, IN4 <- IO4    (channel B)  [IO4 also lights the
+//                                                  camera flash LED: normal]
+//   Trig A (sensors F+B) <- IO1      Trig B (sensors L+R) <- IO12
+//   Echo 1 (F+L, via diode+1k/2k divider) -> IO2
+//   Echo 2 (B+R, via diode+1k/2k divider) -> IO3
+//   L298N: 12V pin <- 3.7V battery +, GND common, 5V pin <- 5V boost,
+//          5V-EN jumper REMOVED, ENA/ENB jumpers ON.
+//   ESP32-CAM 5V/GND <- 5V boost. Sensors 5V/GND <- boost rail.
+//
+// !!! MOTOR PAIRING — READ THIS !!!
+// One L298N = 2 channels for 4 motors, so motors work in pairs and the
+// PAIRING decides what motion is physically possible. Code cannot change
+// this; it can only match it. Set PAIRING below to how the car is wired:
+//   PAIRING_LEFT_RIGHT : A = FL+RL, B = FR+RR  -> forward/back + TURN
+//   PAIRING_DIAGONAL   : A = FL+RR, B = FR+RL  -> forward/back + STRAFE
+//   PAIRING_FRONT_REAR : A = RL+RR, B = FL+FR  -> forward/back ONLY
+//                        (turn/strafe commands become stop; straight-line
+//                        following still works)
+// Not sure how it is wired? Flash as-is, lift the car, open the status
+// page and tap "channel A only" / "channel B only": watch WHICH two
+// wheels spin, then set PAIRING to match and reflash.
+//
+// FLASHING: IO0 jumper to GND, UNPLUG the IO3 echo wire, upload, then
+// remove jumper + replug IO3 + press reset. Board: "AI Thinker ESP32-CAM".
+// Requires ESP32 Arduino core 3.x (Boards Manager -> esp32 by Espressif).
+// No Serial debug: IO1/IO3 are sensor pins. Use http://192.168.4.1/ page.
+//
+// WIFI: the car makes its own hotspot. Laptop joins "HumanFollowingRobot"
+// (password below), car is always at 192.168.4.1. No router needed.
+// TWO web servers on purpose: port 80 = page + drive commands,
+// port 81 = video stream. The stream handler never returns, so on a
+// single server it would block every drive command behind it.
+
+#include "esp_camera.h"
+#include <WiFi.h>
+#include "esp_http_server.h"
+
+// ---------------- config ----------------
+const char *AP_SSID = "HumanFollowingRobot";
+const char *AP_PASS = "followme123";        // change if you like
+
+const int PIN_IN1 = 14, PIN_IN2 = 15;       // L298N channel A
+const int PIN_IN3 = 13, PIN_IN4 = 4;        // L298N channel B
+const int PIN_TRIG_A = 1, PIN_TRIG_B = 12;
+const int PIN_ECHO_1 = 2, PIN_ECHO_2 = 3;
+
+const int FRONT_STOP_CM = 15;   // never drive forward closer than this
+const int BACK_STOP_CM  = 15;   // never reverse closer than this
+const unsigned long CMD_TIMEOUT_MS = 600;  // no command -> stop
+
+// How the 4 motors are paired on the 2 L298N channels (see header).
+// Default = the diagram (front pair / rear pair): straight-line following.
+// Change after the channel test on the status page if wiring differs.
+enum Pairing { PAIRING_LEFT_RIGHT, PAIRING_DIAGONAL, PAIRING_FRONT_REAR };
+const Pairing PAIRING = PAIRING_FRONT_REAR;
+
+// AI-Thinker ESP32-CAM camera pins (standard, do not change)
+#define PWDN_GPIO_NUM 32
+#define RESET_GPIO_NUM -1
+#define XCLK_GPIO_NUM 0
+#define SIOD_GPIO_NUM 26
+#define SIOC_GPIO_NUM 27
+#define Y9_GPIO_NUM 35
+#define Y8_GPIO_NUM 34
+#define Y7_GPIO_NUM 39
+#define Y6_GPIO_NUM 36
+#define Y5_GPIO_NUM 21
+#define Y4_GPIO_NUM 19
+#define Y3_GPIO_NUM 18
+#define Y2_GPIO_NUM 5
+#define VSYNC_GPIO_NUM 25
+#define HREF_GPIO_NUM 23
+#define PCLK_GPIO_NUM 22
+
+// ---------------- state ----------------
+volatile int distF = 999, distB = 999, distL = 999, distR = 999;
+volatile unsigned long lastCmdMs = 0;
+bool cameraOk = false;
+int cameraErr = 0;              // esp_camera_init() result, shown on page
+bool psramOk = false;
+char currentCmd = 'S';
+int currentSpeed = 0;           // 0..255
+
+// ---------------- motors ----------------
+// speed: -255..255 (sign = direction). PWM on the IN pins gives speed
+// control even though ENA/ENB jumpers are ON.
+void setChannel(int pinA, int pinB, int speed) {
+  speed = constrain(speed, -255, 255);
+  if (speed > 0)      { ledcWrite(pinA, speed);  ledcWrite(pinB, 0); }
+  else if (speed < 0) { ledcWrite(pinA, 0);      ledcWrite(pinB, -speed); }
+  else                { ledcWrite(pinA, 0);      ledcWrite(pinB, 0); }
+}
+
+void applyDrive() {
+  int s = currentSpeed;
+  int chanA = 0, chanB = 0;   // the two L298N channels
+  // Channel-identification test (status page): run one channel alone and
+  // watch which two wheels spin. Works whatever the pairing is.
+  if (currentCmd == '1') { setChannel(PIN_IN1, PIN_IN2, s); setChannel(PIN_IN3, PIN_IN4, 0); return; }
+  if (currentCmd == '2') { setChannel(PIN_IN1, PIN_IN2, 0); setChannel(PIN_IN3, PIN_IN4, s); return; }
+
+  if (PAIRING == PAIRING_FRONT_REAR) {
+    // A = rear pair, B = front pair. Only straight-line motion exists;
+    // turn/strafe requests become stop (person off-centre = wait).
+    switch (currentCmd) {
+      case 'F': case 'G': case 'H': chanA = s;  chanB = s;  break;
+      case 'B':                     chanA = -s; chanB = -s; break;
+      default:                      chanA = 0;  chanB = 0;  break;  // L/R/S
+    }
+  } else if (PAIRING == PAIRING_DIAGONAL) {
+    // A = FL+RR, B = FR+RL. L/R commands strafe sideways.
+    switch (currentCmd) {
+      case 'F': chanA = s;  chanB = s;  break;
+      case 'B': chanA = -s; chanB = -s; break;
+      case 'L': case 'G': chanA = -s; chanB = s;  break;  // strafe left
+      case 'R': case 'H': chanA = s;  chanB = -s; break;  // strafe right
+      default:  chanA = 0;  chanB = 0;  break;
+    }
+  } else {  // PAIRING_LEFT_RIGHT: A = left side, B = right side (tank)
+    switch (currentCmd) {
+      case 'F': chanA = s;     chanB = s;     break;
+      case 'B': chanA = -s;    chanB = -s;    break;
+      case 'L': chanA = -s;    chanB = s;     break;  // turn left
+      case 'R': chanA = s;     chanB = -s;    break;  // turn right
+      case 'G': chanA = s / 2; chanB = s;     break;
+      case 'H': chanA = s;     chanB = s / 2; break;
+      default:  chanA = 0;     chanB = 0;     break;
+    }
+  }
+  // Safety override: sensors beat the laptop, always.
+  bool movingFwd = (chanA > 0 && chanB > 0);
+  bool movingBack = (chanA < 0 && chanB < 0);
+  if (movingFwd && distF < FRONT_STOP_CM) { chanA = 0; chanB = 0; }
+  if (movingBack && distB < BACK_STOP_CM) { chanA = 0; chanB = 0; }
+  setChannel(PIN_IN1, PIN_IN2, chanA);
+  setChannel(PIN_IN3, PIN_IN4, chanB);
+}
+
+// ---------------- sensors ----------------
+// Fire one Trig line, measure BOTH echo lines at once.
+// Trig A: F answers on Echo1, B on Echo2. Trig B: L on Echo1, R on Echo2.
+void pingPair(int trig, int &dEcho1, int &dEcho2) {
+  digitalWrite(trig, LOW);  delayMicroseconds(3);
+  digitalWrite(trig, HIGH); delayMicroseconds(10);
+  digitalWrite(trig, LOW);
+  unsigned long t0 = micros(), s1 = 0, s2 = 0, e1 = 0, e2 = 0;
+  while (micros() - t0 < 15000) {           // ~2.5 m max
+    if (!s1 && digitalRead(PIN_ECHO_1)) s1 = micros();
+    if (s1 && !e1 && !digitalRead(PIN_ECHO_1)) e1 = micros();
+    if (!s2 && digitalRead(PIN_ECHO_2)) s2 = micros();
+    if (s2 && !e2 && !digitalRead(PIN_ECHO_2)) e2 = micros();
+    if (e1 && e2) break;
+  }
+  dEcho1 = (s1 && e1) ? (int)((e1 - s1) / 58) : 999;
+  dEcho2 = (s2 && e2) ? (int)((e2 - s2) / 58) : 999;
+}
+
+void readSensors() {
+  int a, b;
+  pingPair(PIN_TRIG_A, a, b); distF = a; distB = b;
+  delay(40);
+  pingPair(PIN_TRIG_B, a, b); distL = a; distR = b;
+}
+
+// ---------------- web endpoints ----------------
+static esp_err_t stream_handler(httpd_req_t *req) {
+  camera_fb_t *fb = NULL;
+  esp_err_t res = httpd_resp_set_type(req, "multipart/x-mixed-replace;boundary=frame");
+  if (res != ESP_OK) return res;
+  while (true) {
+    fb = esp_camera_fb_get();
+    if (!fb) { res = ESP_FAIL; break; }
+    char part[64];
+    int hlen = snprintf(part, sizeof(part),
+      "\r\n--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %u\r\n\r\n", fb->len);
+    res = httpd_resp_send_chunk(req, part, hlen);
+    if (res == ESP_OK) res = httpd_resp_send_chunk(req, (const char *)fb->buf, fb->len);
+    esp_camera_fb_return(fb);
+    if (res != ESP_OK) break;               // laptop disconnected
+  }
+  return res;
+}
+
+// GET /cmd?d=F&s=200   d = F B L R G H S, s = speed 0..255
+static esp_err_t cmd_handler(httpd_req_t *req) {
+  char query[64] = {0};
+  if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK) {
+    char val[8] = {0};
+    if (httpd_query_key_value(query, "d", val, sizeof(val)) == ESP_OK && val[0])
+      currentCmd = val[0];
+    if (httpd_query_key_value(query, "s", val, sizeof(val)) == ESP_OK)
+      currentSpeed = constrain(atoi(val), 0, 255);
+    lastCmdMs = millis();
+    applyDrive();
+  }
+  char body[96];
+  snprintf(body, sizeof(body),
+    "{\"cmd\":\"%c\",\"F\":%d,\"B\":%d,\"L\":%d,\"R\":%d}",
+    currentCmd, distF, distB, distL, distR);
+  httpd_resp_set_type(req, "application/json");
+  return httpd_resp_send(req, body, HTTPD_RESP_USE_STRLEN);
+}
+
+// Live status as JSON for the dashboard (polled every 500 ms).
+static esp_err_t status_handler(httpd_req_t *req) {
+  char body[160];
+  snprintf(body, sizeof(body),
+    "{\"cam\":%s,\"camErr\":%d,\"psram\":%s,\"cmd\":\"%c\","
+    "\"F\":%d,\"B\":%d,\"L\":%d,\"R\":%d}",
+    cameraOk ? "true" : "false", cameraErr,
+    psramOk ? "true" : "false", currentCmd,
+    distF, distB, distL, distR);
+  httpd_resp_set_type(req, "application/json");
+  return httpd_resp_send(req, body, HTTPD_RESP_USE_STRLEN);
+}
+
+// Dashboard: live video + hold-to-drive manual control + live sensors.
+// Served by the car itself at http://192.168.4.1/ — works on phone or
+// laptop, no app, no internet. Buttons repeat the command every 200 ms
+// while held (the car auto-stops 600 ms after the last command, so
+// releasing a button, closing the page, or losing WiFi all stop it).
+// Do NOT drive from the dashboard while the laptop follow script is
+// running: both send commands and the last one wins.
+static const char DASHBOARD_HTML[] = R"HTML(
+<!DOCTYPE html><html><head><meta charset='utf-8'>
+<meta name='viewport' content='width=device-width,initial-scale=1'>
+<title>Mini Tesla Dashboard</title>
+<style>
+*{box-sizing:border-box}body{font-family:Arial,Helvetica,sans-serif;background:#f4f4f4;color:#171a20;margin:0}
+header{display:flex;justify-content:space-between;align-items:center;padding:14px 22px;background:#fff;border-bottom:1px solid #ddd}
+h1{font-size:20px;margin:0}.logo{color:#cc0000;font-weight:bold;margin-right:8px}
+#conn{font-size:14px;color:#888}#dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:#c00;margin-right:6px}
+main{display:grid;grid-template-columns:2fr 1fr;gap:16px;padding:16px;max-width:1200px;margin:auto}
+.card{background:#fff;border:1px solid #ddd;border-radius:8px;overflow:hidden}
+.card h2{font-size:15px;font-weight:normal;margin:0;padding:12px 16px;border-bottom:1px solid #eee}
+.card .body{padding:16px}
+img{width:100%;display:block;background:#111;min-height:200px}
+.drive{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;max-width:320px;margin:auto}
+button{padding:14px 0;font-size:15px;border:1px solid #ccc;border-radius:6px;background:#fff;cursor:pointer;touch-action:none;user-select:none}
+button:active{background:#e8e8e8}.stop{background:#d32f2f;color:#fff;border-color:#d32f2f}
+.fwd{grid-column:2}.lft{grid-column:1}.stp{grid-column:2}.rgt{grid-column:3}.bck{grid-column:2}
+.big{font-size:28px}.danger{color:#c00;font-weight:bold}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+input[type=range]{width:100%}
+.test{font-size:13px;padding:8px 12px;margin-right:6px}
+@media(max-width:760px){main{grid-template-columns:1fr}}
+</style></head><body>
+<header><h1><span class='logo'>T</span>Mini Tesla Dashboard</h1>
+<div id='conn'><span id='dot'></span><span id='conntext'>Connecting...</span></div></header>
+<main>
+<div>
+<div class='card'><h2>Camera</h2><img src='http://192.168.4.1:81/stream' alt='Camera feed'></div>
+<div class='row' style='margin-top:16px'>
+<div class='card'><h2>Distance ahead</h2><div class='body'><span class='big' id='distF'>--</span> cm</div></div>
+<div class='card'><h2>Sensors (cm)</h2><div class='body' id='sensors'>Back: -- Left: -- Right: --</div></div>
+</div>
+</div>
+<div>
+<div class='card'><h2>Drive</h2><div class='body'>
+<div class='drive'>
+<button class='fwd' data-cmd='F'>Forward</button>
+<button class='lft' data-cmd='L'>Left</button>
+<button class='stp stop' data-cmd='S'>Stop</button>
+<button class='rgt' data-cmd='R'>Right</button>
+<button class='bck' data-cmd='B'>Back</button>
+</div>
+<p>Speed <span id='speedval'>200</span><input type='range' id='speed' min='80' max='255' value='200'></p>
+<p style='color:#666;font-size:13px'>Hold a button or WASD / arrow keys. Release = stop.</p>
+</div></div>
+<div class='card' style='margin-top:16px'><h2>Status</h2><div class='body'>
+<div id='camline'>Camera: checking...</div>
+<div id='cmdline' style='margin-top:6px'>Command: S</div>
+<p style='color:#666;font-size:13px'>Person detection runs on the laptop script.</p>
+<p>Pairing test (car lifted):<br>
+<button class='test' data-cmd='1'>Channel A only</button>
+<button class='test' data-cmd='2'>Channel B only</button></p>
+</div></div>
+</div>
+</main>
+<script>
+let timer=null;
+function send(c){const s=document.getElementById('speed').value;
+fetch('/cmd?d='+c+'&s='+(c=='S'?0:s)).catch(()=>{});}
+function start(c){stop();send(c);timer=setInterval(()=>send(c),200);}
+function stop(){if(timer){clearInterval(timer);timer=null;}}
+function release(){stop();send('S');}
+document.querySelectorAll('button[data-cmd]').forEach(b=>{
+const c=b.dataset.cmd;
+b.addEventListener('pointerdown',e=>{e.preventDefault();start(c);});
+b.addEventListener('pointerup',release);
+b.addEventListener('pointerleave',()=>{if(timer)release();});
+b.addEventListener('pointercancel',release);});
+const keys={w:'F',a:'L',s:'B',d:'R',arrowup:'F',arrowleft:'L',arrowdown:'B',arrowright:'R'};
+addEventListener('keydown',e=>{const c=keys[e.key.toLowerCase()];
+if(c&&!e.repeat)start(c);});
+addEventListener('keyup',e=>{if(keys[e.key.toLowerCase()])release();});
+document.getElementById('speed').addEventListener('input',e=>{
+document.getElementById('speedval').textContent=e.target.value;});
+function fmt(v){return v>=999?'--':v;}
+setInterval(()=>{fetch('/status').then(r=>r.json()).then(j=>{
+document.getElementById('dot').style.background='#2a6';
+document.getElementById('conntext').textContent='Connected';
+const f=document.getElementById('distF');
+f.textContent=fmt(j.F);f.className='big'+(j.F<15?' danger':'');
+document.getElementById('sensors').innerHTML=
+'Back: <span class="'+(j.B<15?'danger':'')+'">'+fmt(j.B)+'</span> Left: '+
+fmt(j.L)+' Right: '+fmt(j.R);
+document.getElementById('camline').textContent=j.cam?
+'Camera: OK (PSRAM '+(j.psram?'found':'NOT found')+')':
+'Camera: FAILED, init code '+j.camErr+' - report this, do not rewire blindly';
+document.getElementById('cmdline').textContent='Command: '+j.cmd;
+}).catch(()=>{
+document.getElementById('dot').style.background='#c00';
+document.getElementById('conntext').textContent='Backend not connected';});},500);
+</script></body></html>
+)HTML";
+
+static esp_err_t root_handler(httpd_req_t *req) {
+  httpd_resp_set_type(req, "text/html");
+  return httpd_resp_send(req, DASHBOARD_HTML, HTTPD_RESP_USE_STRLEN);
+}
+
+void startServer() {
+  // Server 1 (port 80): status page + drive commands. Must stay responsive.
+  httpd_config_t config = HTTPD_DEFAULT_CONFIG();
+  config.server_port = 80;
+  config.ctrl_port = 32768;
+  httpd_handle_t server = NULL;
+  if (httpd_start(&server, &config) != ESP_OK) return;
+  httpd_uri_t root = {"/", HTTP_GET, root_handler, NULL};
+  httpd_uri_t cmd = {"/cmd", HTTP_GET, cmd_handler, NULL};
+  httpd_uri_t status = {"/status", HTTP_GET, status_handler, NULL};
+  httpd_register_uri_handler(server, &root);
+  httpd_register_uri_handler(server, &cmd);
+  httpd_register_uri_handler(server, &status);
+
+  // Server 2 (port 81): video stream only. Its handler loops forever,
+  // so it gets its own server task and can never block drive commands.
+  httpd_config_t streamConfig = HTTPD_DEFAULT_CONFIG();
+  streamConfig.server_port = 81;
+  streamConfig.ctrl_port = 32769;
+  httpd_handle_t streamServer = NULL;
+  if (httpd_start(&streamServer, &streamConfig) != ESP_OK) return;
+  httpd_uri_t stream = {"/stream", HTTP_GET, stream_handler, NULL};
+  httpd_register_uri_handler(streamServer, &stream);
+}
+
+// ---------------- setup / loop ----------------
+void setup() {
+  // Motors first: everything stopped before anything else can go wrong.
+  const int motorPins[4] = {PIN_IN1, PIN_IN2, PIN_IN3, PIN_IN4};
+  // Explicit LEDC channels 2-5: channel 0 / timer 0 belong to the camera
+  // clock (XCLK) below, so motors must not grab them first.
+  for (int i = 0; i < 4; i++) { ledcAttachChannel(motorPins[i], 20000, 8, i + 2); ledcWrite(motorPins[i], 0); }
+  pinMode(PIN_TRIG_A, OUTPUT); digitalWrite(PIN_TRIG_A, LOW);
+  pinMode(PIN_TRIG_B, OUTPUT); digitalWrite(PIN_TRIG_B, LOW);
+  pinMode(PIN_ECHO_1, INPUT);
+  pinMode(PIN_ECHO_2, INPUT);
+
+  // Zero-initialise first: the struct has fields we do not set below
+  // (fb_location, sccb port, ...). Leaving them as stack garbage can
+  // make esp_camera_init fail randomly with no Serial to debug on.
+  camera_config_t config = {};
+  config.ledc_channel = LEDC_CHANNEL_0;
+  config.ledc_timer = LEDC_TIMER_0;
+  config.pin_d0 = Y2_GPIO_NUM;  config.pin_d1 = Y3_GPIO_NUM;
+  config.pin_d2 = Y4_GPIO_NUM;  config.pin_d3 = Y5_GPIO_NUM;
+  config.pin_d4 = Y6_GPIO_NUM;  config.pin_d5 = Y7_GPIO_NUM;
+  config.pin_d6 = Y8_GPIO_NUM;  config.pin_d7 = Y9_GPIO_NUM;
+  config.pin_xclk = XCLK_GPIO_NUM;
+  config.pin_pclk = PCLK_GPIO_NUM;
+  config.pin_vsync = VSYNC_GPIO_NUM;
+  config.pin_href = HREF_GPIO_NUM;
+  config.pin_sccb_sda = SIOD_GPIO_NUM;
+  config.pin_sccb_scl = SIOC_GPIO_NUM;
+  config.pin_pwdn = PWDN_GPIO_NUM;
+  config.pin_reset = RESET_GPIO_NUM;
+  config.xclk_freq_hz = 20000000;
+  config.pixel_format = PIXFORMAT_JPEG;
+  config.frame_size = FRAMESIZE_VGA;        // 640x480: good for detection
+  config.jpeg_quality = 12;
+  config.grab_mode = CAMERA_GRAB_LATEST;
+  psramOk = psramFound();
+  if (psramOk) {
+    config.fb_location = CAMERA_FB_IN_PSRAM;
+    config.fb_count = 2;
+  } else {
+    // No PSRAM (or PSRAM not enabled for the board): smaller frame in
+    // internal RAM so the camera still starts instead of failing.
+    config.fb_location = CAMERA_FB_IN_DRAM;
+    config.fb_count = 1;
+    config.frame_size = FRAMESIZE_QVGA;    // 320x240
+  }
+  // Keep the result: the status page shows it. Even if the camera
+  // fails, WiFi + sensors + motors below still start, so the channel
+  // test can proceed and we get an error code instead of silence.
+  cameraErr = (int)esp_camera_init(&config);
+  cameraOk = (cameraErr == ESP_OK);
+  if (cameraOk) {
+    // Camera is mounted upside down in the roof: flip the image in
+    // the sensor so dashboard + detection both see it upright.
+    sensor_t *sensor = esp_camera_sensor_get();
+    if (sensor) { sensor->set_vflip(sensor, 1); sensor->set_hmirror(sensor, 1); }
+  }
+
+  WiFi.mode(WIFI_AP);
+  WiFi.softAP(AP_SSID, AP_PASS);            // car at 192.168.4.1
+  // Lower TX power: WiFi transmit spikes sag a weak 5V boost on
+  // battery power (AP never appears). 8.5 dBm still covers a room.
+  WiFi.setTxPower(WIFI_POWER_8_5dBm);
+  startServer();
+  lastCmdMs = millis();
+}
+
+void loop() {
+  readSensors();
+  // Watchdog: laptop silent (WiFi lost / script closed) -> stop.
+  if (millis() - lastCmdMs > CMD_TIMEOUT_MS && currentCmd != 'S') {
+    currentCmd = 'S';
+    currentSpeed = 0;
+  }
+  applyDrive();   // re-apply so sensor safety reacts even between commands
+  delay(30);
+}
