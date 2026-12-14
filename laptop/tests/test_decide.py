@@ -119,6 +119,17 @@ def test_pothole_steers_away():
     assert pothole_reaction([(0.32, 0.55, 0.5, 0.8)])[0] == "arc-right"
     assert pothole_reaction([(0.52, 0.55, 0.68, 0.8)])[0] == "arc-left"
 
+
+def test_pothole_steer_respects_blocked_side():
+    # Pothole left, but right side blocked by wall: must go left
+    a, _ = pothole_reaction([(0.32,0.55,0.5,0.8)],
+                            sensors={"L":200,"R":20})
+    assert a == "arc-left"
+def test_pothole_centre_picks_freer_side():
+    a, _ = pothole_reaction([(0.42,0.55,0.6,0.8)],
+                            sensors={"L":250,"R":60})
+    assert a == "arc-left"
+
 if __name__ == "__main__":
     for fn in [v for k, v in sorted(globals().items()) if k.startswith("test_")]:
         fn(); print("PASS", fn.__name__)

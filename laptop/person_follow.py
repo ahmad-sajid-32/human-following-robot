@@ -183,11 +183,24 @@ def pothole_reaction(boxes, sensors=None):
     cx = (worst[0] + worst[2]) / 2
     if worst[3] > 0.9 and (worst[2] - worst[0]) > 0.35:
         return "stop", "pothole immediately ahead"
+    left_free = (sensors or {}).get("L", 999)
+    right_free = (sensors or {}).get("R", 999)
+    # Steer away from the pothole AND toward the side the ultrasonic
+    # sensors say is freer; if the escape side is blocked, take the
+    # other side rather than steering into a wall.
     if cx < 0.45:
+        if right_free < 35 and left_free > right_free:
+            return "arc-left", "pothole left but right blocked, going left"
         return "arc-right", "pothole left, steering right"
     if cx > 0.55:
+        if left_free < 35 and right_free > left_free:
+            return "arc-right", "pothole right but left blocked, going right"
         return "arc-left", "pothole right, steering left"
-    return "slow", "pothole ahead, slowing"
+    if left_free > right_free + 25:
+        return "arc-left", "pothole centre, left side freer"
+    if right_free > left_free + 25:
+        return "arc-right", "pothole centre, right side freer"
+    return "slow", "pothole ahead, both sides tight, slowing"
 
 
 class Ema:
@@ -391,6 +404,7 @@ def main() -> None:
                  if name in {s.strip() for s in args.watch.split(",")}}
     writer = None
     prev_gray, prev_state = None, None
+    seen_events = set()       # snapshot once per event appearance
     import os
     if args.snapshots:
         os.makedirs("snapshots", exist_ok=True)
@@ -424,6 +438,11 @@ def main() -> None:
             else:
                 obstacles.append((cls, *norm))
                 if cls in watch_ids:
+                    if args.snapshots and COCO_NAMES[cls] not in seen_events:
+                        seen_events.add(COCO_NAMES[cls])
+                        cv2.imwrite(
+                            f"snapshots/{time.strftime('%H%M%S')}"
+                            f"_{COCO_NAMES[cls]}_found.jpg", frame)
                     cv2.rectangle(frame, (int(x1), int(y1)),
                                   (int(x2), int(y2)), (255, 0, 255), 2)
                     cv2.putText(frame, COCO_NAMES[cls].upper(),
@@ -445,6 +464,25 @@ def main() -> None:
                 d = histogram_distance(hist, target_hist)
                 if best_d is None or d < best_d:
                     best_d, preferred = d, i
+        # Flat-lying phones are under-represented in COCO (mostly
+        # upright/in-hand), so watched objects get a second, more
+        # sensitive pass on the enhanced frame at lower confidence.
+        if watch_ids and not any(
+                int(b.cls[0]) in watch_ids for b in results.boxes):
+            wres = model(enhance(frame), classes=sorted(watch_ids),
+                         conf=0.18, verbose=False)[0]
+            for box in wres.boxes:
+                cls = int(box.cls[0])
+                x1, y1, x2, y2 = box.xyxy[0].tolist()
+                cv2.rectangle(frame, (int(x1), int(y1)), (int(x2), int(y2)),
+                              (255, 0, 255), 2)
+                cv2.putText(frame, COCO_NAMES[cls].upper() + " ?",
+                            (int(x1), int(y1) - 6),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 0, 255), 2)
+                if args.snapshots and COCO_NAMES[cls] not in seen_events:
+                    seen_events.add(COCO_NAMES[cls])
+                    cv2.imwrite(f"snapshots/{time.strftime('%H%M%S')}"
+                                f"_{COCO_NAMES[cls]}_found.jpg", frame)
         chosen = tracker.update(people, preferred)
         blocking = obstacle_in_path(obstacles)
 
@@ -497,6 +535,12 @@ def main() -> None:
                               (0, 0, 255), 3)
                 cv2.putText(frame, "POTHOLE", (int(x1), int(y1) - 6),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.9, (0, 0, 255), 2)
+            if pboxes and args.snapshots and "pothole" not in seen_events:
+                seen_events.add("pothole")
+                cv2.imwrite(f"snapshots/{time.strftime('%H%M%S')}"
+                            f"_pothole_found.jpg", frame)
+            if not pboxes:
+                seen_events.discard("pothole")
             action, why = pothole_reaction(pboxes, sensors.distances)
             if action == "stop" and cmd in ("F", "G", "H"):
                 cmd, speed = "S", 0
