@@ -168,6 +168,28 @@ SHAKE_THRESHOLD = 28.0
 SHAKE_SPEED_CAP = 160
 
 
+def pothole_reaction(boxes, sensors=None):
+    """boxes: normalised (x1,y1,x2,y2) pothole detections.
+    Returns (action, reason): 'stop' if a pothole fills the drive
+    corridor low in frame (immediately ahead), 'arc-left/right'
+    toward the side without the pothole, 'slow' if one is ahead
+    but distant, None if clear. Specialist-model merge pattern:
+    the person model drives, hazard models veto/steer."""
+    corridor = [b for b in boxes
+                if 0.3 < (b[0] + b[2]) / 2 < 0.7 and b[3] > 0.55]
+    if not corridor:
+        return None, ""
+    worst = max(corridor, key=lambda b: (b[2] - b[0]) * (b[3] - b[1]))
+    cx = (worst[0] + worst[2]) / 2
+    if worst[3] > 0.9 and (worst[2] - worst[0]) > 0.35:
+        return "stop", "pothole immediately ahead"
+    if cx < 0.45:
+        return "arc-right", "pothole left, steering right"
+    if cx > 0.55:
+        return "arc-left", "pothole right, steering left"
+    return "slow", "pothole ahead, slowing"
+
+
 class Ema:
     """Exponential moving average: smooths jittery detection centres.
     Standard in tracking pipelines (lightweight Kalman substitute)."""
@@ -329,6 +351,10 @@ def main() -> None:
     ap.add_argument("--model", default="yolov8n.pt",
                     help="YOLO weights: yolov8n.pt fast, yolov8s.pt "
                          "more accurate in poor light (slower)")
+    ap.add_argument("--pothole-model", default=None,
+                    help="path/URL of a specialist pothole YOLO model "
+                         "(e.g. https://huggingface.co/peterhdd/"
+                         "pothole-detection-yolov8/resolve/main/best.pt)")
     ap.add_argument("--watch", default="phone",
                     help="comma list of COCO names to alert on "
                          "(phone, laptop, book, cup, bottle...)")
@@ -343,6 +369,8 @@ def main() -> None:
     args = ap.parse_args()
     CAR, STREAM_URL = args.car.rstrip("/"), args.stream
     model = YOLO(args.model)
+    pothole_model = YOLO(args.pothole_model) if args.pothole_model else None
+    frame_no = 0
     cap = cv2.VideoCapture(STREAM_URL)
     if not cap.isOpened():
         print(f"Cannot open {STREAM_URL}")
@@ -456,6 +484,31 @@ def main() -> None:
                         (0, 165, 255) if cmd != "S" else (0, 0, 255), 2)
         state = ("FOLLOW" if chosen is not None else
                  "LOST" if cmd != "S" else "WAIT")
+        frame_no += 1
+        if pothole_model is not None and frame_no % 3 == 0:
+            road = detect_frame[int(h * 0.35):, :]
+            pres = pothole_model(road, conf=0.35, verbose=False)[0]
+            pboxes = []
+            for box in pres.boxes:
+                x1, y1, x2, y2 = box.xyxy[0].tolist()
+                y1 += h * 0.35; y2 += h * 0.35
+                pboxes.append((x1 / w, y1 / h, x2 / w, y2 / h))
+                cv2.rectangle(frame, (int(x1), int(y1)), (int(x2), int(y2)),
+                              (0, 0, 255), 3)
+                cv2.putText(frame, "POTHOLE", (int(x1), int(y1) - 6),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.9, (0, 0, 255), 2)
+            action, why = pothole_reaction(pboxes, sensors.distances)
+            if action == "stop" and cmd in ("F", "G", "H"):
+                cmd, speed = "S", 0
+            elif action == "arc-left" and cmd == "F":
+                cmd, speed = "G", SPEED_SLOW
+            elif action == "arc-right" and cmd == "F":
+                cmd, speed = "H", SPEED_SLOW
+            elif action == "slow":
+                speed = min(speed, SPEED_SLOW)
+            if why:
+                cv2.putText(frame, why, (20, 205),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 255), 2)
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         vis = visibility_score(gray)
         shake = shake_score(prev_gray, gray)
