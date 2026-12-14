@@ -46,6 +46,7 @@ FAR_FRAC = 0.30        # shorter than 30% = far, drive faster
 SPEED_SLOW = 170       # PWM 0..255 (motors are weak ~2V: keep speeds high)
 SPEED_FAST = 255
 SPEED_TURN = 220
+SPEED_TURN_SLOW = 150  # turn speed just outside the centre zone
 CMD_EVERY = 0.15       # seconds between commands (car watchdog is 0.6s)
 
 
@@ -104,10 +105,14 @@ def decide_explain(cx: float, height_frac: float,
         return "B", SPEED_SLOW, "person too close (sensor)"
     if not have_dist and height_frac > CLOSE_FRAC:
         return "B", SPEED_SLOW, "person too close (camera)"
-    if offset < -TURN_ZONE:
-        return "L", SPEED_TURN, "person at left edge"
-    if offset > TURN_ZONE:
-        return "R", SPEED_TURN, "person at right edge"
+    if abs(offset) > TURN_ZONE:
+        # Proportional: the closer the person is to the centre zone,
+        # the slower the turn, so the car does not overshoot and sweep
+        # the person out of the opposite side of the frame.
+        frac = min((abs(offset) - TURN_ZONE) / (0.5 - TURN_ZONE), 1.0)
+        speed = int(SPEED_TURN_SLOW + frac * (SPEED_TURN - SPEED_TURN_SLOW))
+        side = "L" if offset < 0 else "R"
+        return side, speed, f"person at {'left' if offset < 0 else 'right'} edge"
     at_distance = (dist_cm <= DIST_STOP) if have_dist \
         else (height_frac > STOP_FRAC)
     if at_distance and abs(offset) <= CENTRE_ZONE:
@@ -125,6 +130,24 @@ def decide_explain(cx: float, height_frac: float,
 OBSTACLE_CLASSES = {56: "chair", 57: "couch", 58: "plant", 60: "table",
                     62: "tv", 63: "laptop", 64: "mouse", 67: "phone",
                     73: "book", 74: "clock", 75: "vase"}
+
+
+def lost_command(seconds_lost: float, last_offset: float | None,
+                 search: bool = False) -> tuple[str, int, str]:
+    """What to do when the person is not in frame.
+
+    The car remembers which side the person was last seen on. For a
+    short grace period it keeps turning gently toward that side --
+    the usual case is the person slipped out of frame DURING a turn,
+    so continuing the same turn brings them back. After the grace
+    period it stops (or slow-searches if enabled) instead of spinning
+    forever and losing its orientation completely."""
+    if last_offset is not None and seconds_lost < 2.5:
+        side = "L" if last_offset < 0 else "R"
+        return side, SPEED_TURN_SLOW, "person lost, turning to last seen side"
+    if search and seconds_lost > 3.0:
+        return "L", SPEED_TURN_SLOW, "searching..."
+    return "S", 0, "no person"
 
 
 class TargetTracker:
@@ -249,6 +272,7 @@ def main() -> None:
     stable_cmd, pending_cmd, pending_count = "S", None, 0
     tracker = TargetTracker()
     sensors = SensorPoller(CAR)
+    last_offset, last_seen_at = None, 0.0
     fps, fps_count, fps_since = 0.0, 0, time.time()
 
     while True:
@@ -286,6 +310,7 @@ def main() -> None:
                               chosen[2] * w, chosen[3] * h)
             cx = ((x1 + x2) / 2) / w
             height_frac = (y2 - y1) / h
+            last_offset, last_seen_at = cx - 0.5, now
             cmd, speed, reason = decide_explain(
                 cx, height_frac, sensors.front(), sensors.distances)
             cv2.putText(frame, reason, (20, 115),
@@ -301,15 +326,12 @@ def main() -> None:
         else:
             if lost_since is None:
                 lost_since = now
-            if args.search and now - lost_since > 3.0:
-                cmd, speed = "L", SPEED_TURN   # slow search turn
-                cv2.putText(frame, "searching...", (20, 40),
-                            cv2.FONT_HERSHEY_SIMPLEX, 1.0, (0, 165, 255), 2)
-            else:
-                # No person: stop and wait (do not wander).
-                cmd, speed = "S", 0
-                cv2.putText(frame, "no person", (20, 40),
-                            cv2.FONT_HERSHEY_SIMPLEX, 1.0, (0, 0, 255), 2)
+            cmd, speed, reason = lost_command(
+                now - last_seen_at if last_seen_at else 999,
+                last_offset, args.search)
+            cv2.putText(frame, reason, (20, 40),
+                        cv2.FONT_HERSHEY_SIMPLEX, 1.0,
+                        (0, 165, 255) if cmd != "S" else (0, 0, 255), 2)
         # Smoothing: a new direction must repeat once before it replaces
         # the current one, so single-frame detection jitter cannot jerk
         # the car. Stop/back always apply immediately (safety first).

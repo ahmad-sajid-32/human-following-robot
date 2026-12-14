@@ -64,6 +64,21 @@ def test_person_really_close_still_backs():
                                sensors={"F":20,"B":200,"L":200,"R":200})
     assert cmd == "B"
 
+
+from person_follow import lost_command
+
+def test_lost_turns_to_last_seen_side():
+    assert lost_command(1.0, -0.4)[0] == "L"
+    assert lost_command(1.0, 0.4)[0] == "R"
+def test_lost_long_stops():
+    assert lost_command(10.0, -0.4)[0] == "S"
+def test_lost_search_mode():
+    assert lost_command(10.0, None, search=True)[0] == "L"
+def test_turn_speed_proportional():
+    _, slow, _ = decide_explain(0.13, 0.4)   # just past turn zone
+    _, fast, _ = decide_explain(0.01, 0.4)   # at the very edge
+    assert slow < fast
+
 if __name__ == "__main__":
     for fn in [v for k, v in sorted(globals().items()) if k.startswith("test_")]:
         fn(); print("PASS", fn.__name__)
