@@ -56,23 +56,119 @@ def send(cmd: str, speed: int) -> None:
         print("!! command failed - is the laptop on the car hotspot?")
 
 
-def decide(cx: float, height_frac: float) -> tuple[str, int]:
-    """cx: person centre x as 0..1 of frame width. Returns (command, speed)."""
+# Following distances from the real front ultrasonic sensor (cm).
+# Used whenever /status answers; box height is only the fallback.
+DIST_TOO_CLOSE = 30     # back away
+DIST_STOP = 55          # at following distance: stop
+DIST_FAST = 110         # beyond this: drive fast
+
+
+def decide(cx: float, height_frac: float,
+           dist_cm: float | None = None) -> tuple[str, int]:
+    """cx: person centre x as 0..1 of frame width. Returns (command, speed).
+
+    dist_cm: real front-sensor distance when available (preferred);
+    otherwise distance is estimated from box height (tall = close)."""
     offset = cx - 0.5
-    if height_frac > CLOSE_FRAC:
+    have_dist = dist_cm is not None and dist_cm < 400
+    if have_dist and dist_cm < DIST_TOO_CLOSE:
         return "B", SPEED_SLOW            # too close: back away
+    if not have_dist and height_frac > CLOSE_FRAC:
+        return "B", SPEED_SLOW
     if offset < -TURN_ZONE:
         return "L", SPEED_TURN            # frame edge: turn in place
     if offset > TURN_ZONE:
         return "R", SPEED_TURN
-    if height_frac > STOP_FRAC and abs(offset) <= CENTRE_ZONE:
+    at_distance = (dist_cm <= DIST_STOP) if have_dist \
+        else (height_frac > STOP_FRAC)
+    if at_distance and abs(offset) <= CENTRE_ZONE:
         return "S", 0                     # centred, good distance: stop
-    speed = SPEED_FAST if height_frac < FAR_FRAC else SPEED_SLOW
+    far = (dist_cm > DIST_FAST) if have_dist else (height_frac < FAR_FRAC)
+    speed = SPEED_FAST if far else SPEED_SLOW
     if offset < -CENTRE_ZONE:
         return "G", speed                 # arc forward-left (keeps moving)
     if offset > CENTRE_ZONE:
         return "H", speed                 # arc forward-right
     return "F", speed                     # centred, far: follow
+
+
+# COCO classes treated as obstacles when they block the drive corridor.
+OBSTACLE_CLASSES = {56: "chair", 57: "couch", 58: "plant", 60: "table",
+                    62: "tv", 63: "laptop", 64: "mouse", 67: "phone",
+                    73: "book", 74: "clock", 75: "vase"}
+
+
+class TargetTracker:
+    """Locks onto ONE person and keeps following that same person.
+
+    First sighting: the largest box (closest person) becomes the target.
+    After that, the box nearest the target's last centre wins, so other
+    people crossing the frame do not steal the car. The lock is released
+    only after the target has been missing for `lost_limit` frames."""
+
+    def __init__(self, lost_limit: int = 45):
+        self.centre = None        # (cx, cy) in 0..1 frame coordinates
+        self.lost = 0
+        self.lost_limit = lost_limit
+
+    def update(self, boxes):
+        """boxes: list of (x1,y1,x2,y2) normalised 0..1. Returns the
+        chosen box or None."""
+        if not boxes:
+            self.lost += 1
+            if self.lost > self.lost_limit:
+                self.centre = None
+            return None
+        if self.centre is None:
+            chosen = max(boxes, key=lambda b: (b[2]-b[0]) * (b[3]-b[1]))
+        else:
+            cx, cy = self.centre
+            chosen = min(boxes, key=lambda b:
+                         ((b[0]+b[2])/2 - cx) ** 2 + ((b[1]+b[3])/2 - cy) ** 2)
+        self.centre = ((chosen[0]+chosen[2])/2, (chosen[1]+chosen[3])/2)
+        self.lost = 0
+        return chosen
+
+
+def obstacle_in_path(boxes, frame_w=1.0):
+    """boxes: list of (class_id, x1,y1,x2,y2) normalised. Returns the
+    name of an obstacle blocking the centre corridor low in frame
+    (close to the car), or None. The ultrasonic safety stop remains
+    the final authority; this only makes the laptop slow/steer early."""
+    for cls, x1, y1, x2, y2 in boxes:
+        if cls not in OBSTACLE_CLASSES:
+            continue
+        cx = (x1 + x2) / 2
+        if 0.35 < cx < 0.65 and y2 > 0.75 and (x2 - x1) > 0.18:
+            return OBSTACLE_CLASSES[cls]
+    return None
+
+
+class SensorPoller:
+    """Background thread polling the car's /status for real distances."""
+
+    def __init__(self, car_url):
+        import threading
+        self.distances = None     # dict F/B/L/R or None if unreachable
+        self._stop = False
+        self._thread = threading.Thread(target=self._run, args=(car_url,),
+                                        daemon=True)
+        self._thread.start()
+
+    def _run(self, car_url):
+        while not self._stop:
+            try:
+                r = requests.get(f"{car_url}/status", timeout=0.5)
+                d = r.json()
+                self.distances = {k: d.get(k, 999) for k in "FBLR"}
+            except Exception:
+                self.distances = None
+            time.sleep(0.2)       # 5 Hz is plenty for following
+
+    def front(self):
+        if self.distances and self.distances["F"] < 400:
+            return float(self.distances["F"])
+        return None
 
 
 _clahe = None
@@ -122,6 +218,8 @@ def main() -> None:
     last_cmd_time = 0.0
     lost_since = None
     stable_cmd, pending_cmd, pending_count = "S", None, 0
+    tracker = TargetTracker()
+    sensors = SensorPoller(CAR)
     fps, fps_count, fps_since = 0.0, 0, time.time()
 
     while True:
@@ -135,22 +233,35 @@ def main() -> None:
 
         h, w = frame.shape[:2]
         detect_frame = enhance(frame) if args.enhance else frame
-        results = model(detect_frame, classes=[0], conf=args.conf,
-                        verbose=False)[0]
-
-        best = None  # largest person box wins (closest person)
+        # People (class 0) plus obstacle classes in one pass.
+        results = model(detect_frame,
+                        classes=[0] + sorted(OBSTACLE_CLASSES),
+                        conf=args.conf, verbose=False)[0]
+        people, obstacles = [], []
         for box in results.boxes:
+            cls = int(box.cls[0])
             x1, y1, x2, y2 = box.xyxy[0].tolist()
-            area = (x2 - x1) * (y2 - y1)
-            if best is None or area > best[0]:
-                best = (area, x1, y1, x2, y2)
+            norm = (x1 / w, y1 / h, x2 / w, y2 / h)
+            if cls == 0:
+                people.append(norm)
+                cv2.rectangle(frame, (int(x1), int(y1)), (int(x2), int(y2)),
+                              (160, 160, 160), 1)   # other people: grey
+            else:
+                obstacles.append((cls, *norm))
+        chosen = tracker.update(people)
+        blocking = obstacle_in_path(obstacles)
 
         now = time.time()
-        if best is not None:
-            _, x1, y1, x2, y2 = best
+        if chosen is not None:
+            x1, y1, x2, y2 = (chosen[0] * w, chosen[1] * h,
+                              chosen[2] * w, chosen[3] * h)
             cx = ((x1 + x2) / 2) / w
             height_frac = (y2 - y1) / h
-            cmd, speed = decide(cx, height_frac)
+            cmd, speed = decide(cx, height_frac, sensors.front())
+            if blocking and cmd in ("F", "G", "H"):
+                cmd, speed = "S", 0       # obstacle ahead: wait, sensors
+                cv2.putText(frame, f"obstacle: {blocking}", (20, 80),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.9, (0, 165, 255), 2)
             lost_since = None
             cv2.rectangle(frame, (int(x1), int(y1)), (int(x2), int(y2)), (0, 255, 0), 2)
             cv2.putText(frame, f"{cmd} {speed}", (int(x1), int(y1) - 8),
@@ -184,6 +295,11 @@ def main() -> None:
         fps_count += 1
         if now - fps_since >= 1.0:
             fps, fps_count, fps_since = fps_count / (now - fps_since), 0, now
+        if sensors.distances:
+            d = sensors.distances
+            cv2.putText(frame, f"sensors cm  F{d['F']} B{d['B']} "
+                               f"L{d['L']} R{d['R']}", (20, h - 44),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 0), 2)
         cv2.putText(frame, f"{fps:.0f} fps", (20, h - 16),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 0), 2)
 

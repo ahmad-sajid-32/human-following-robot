@@ -24,6 +24,27 @@ def test_left_arcs_forward():
 def test_right_arcs_forward():
     assert decide(0.75, 0.4)[0] == "H"
 
+
+from person_follow import TargetTracker, obstacle_in_path
+
+def test_sensor_distance_stops():
+    assert decide(0.5, 0.2, dist_cm=45) == ("S", 0)
+def test_sensor_distance_too_close_backs():
+    assert decide(0.5, 0.2, dist_cm=20)[0] == "B"
+def test_sensor_distance_far_fast():
+    assert decide(0.5, 0.6, dist_cm=200)[0] == "F"
+def test_tracker_locks_one_person():
+    t = TargetTracker()
+    a = (0.1, 0.2, 0.3, 0.9)    # large, left
+    b = (0.7, 0.3, 0.85, 0.8)   # smaller, right
+    assert t.update([a, b]) == a
+    a_moved = (0.15, 0.2, 0.35, 0.9)
+    b_big = (0.6, 0.1, 0.95, 0.95)  # other person now bigger/closer
+    assert t.update([a_moved, b_big]) == a_moved
+def test_obstacle_in_corridor():
+    assert obstacle_in_path([(56, 0.4, 0.4, 0.65, 0.95)]) == "chair"
+    assert obstacle_in_path([(56, 0.02, 0.4, 0.2, 0.95)]) is None
+
 if __name__ == "__main__":
     for fn in [v for k, v in sorted(globals().items()) if k.startswith("test_")]:
         fn(); print("PASS", fn.__name__)
