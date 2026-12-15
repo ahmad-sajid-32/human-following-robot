@@ -483,6 +483,7 @@ function draw(){
   for(y=0;y<=450;y+=50){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(600,y);ctx.stroke();}
   ctx.fillStyle='#15508f';
   for(i=0;i<st.obstacles.length;i++){var o=st.obstacles[i];
+    ctx.fillStyle='#15508f';
     ctx.fillRect(o[0],o[1],o[2],o[3]);
     ctx.strokeStyle='#2a5b96';ctx.strokeRect(o[0],o[1],o[2],o[3]);
     if(o[4]){ctx.fillStyle='#9fc3ea';ctx.font='13px Consolas';
