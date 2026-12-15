@@ -165,6 +165,9 @@ class Car:
             cy = max(oy, min(y, oy + oh))
             if math.hypot(x - cx, y - cy) < 18:
                 return True
+        # the car itself: 68x40 body + person radius, keep 50 cm centres
+        if math.hypot(x - self.x, y - self.y) < 50:
+            return True
         return False
 
     def move_person(self, x, y):
@@ -250,7 +253,7 @@ class Car:
                                                 self.person_y)
 
 
-VERSION = "sim-v10-person"
+VERSION = "sim-v11-carbody"
 CAR = Car()
 USE_WEBCAM = False
 
@@ -390,7 +393,7 @@ button.on{background:var(--accent);color:var(--on-accent);
 a{color:var(--info)}
 </style></head><body>
 <header><div><h1>Human Following Robot — Simulator</h1>
-<div class='sub'>ESP32-CAM · L298N · 4× HC-SR04 · laptop YOLO brain · sim-v10-person ·
+<div class='sub'>ESP32-CAM · L298N · 4× HC-SR04 · laptop YOLO brain · sim-v11-carbody ·
 <a href='/dashboard' target='_blank'>car dashboard</a></div></div>
 <div class='pill wait' id='statePill'>● WAIT</div></header>
 <div class='grid'>
@@ -707,13 +710,14 @@ class Handler(BaseHTTPRequestHandler):
                             + str(len(data)).encode() + b"\r\n\r\n" + data)
                 else:
                     while True:
-                        data = camera_frame()
+                        data = make_frame()
                         self.wfile.write(
                             b"\r\n--frame\r\nContent-Type: image/png"
                             b"\r\nContent-Length: "
                             + str(len(data)).encode() + b"\r\n\r\n" + data)
                         time.sleep(0.1)
-            except (BrokenPipeError, ConnectionResetError):
+            except (BrokenPipeError, ConnectionResetError,
+                    ConnectionAbortedError):
                 pass
         else:
             self.send_response(404)
