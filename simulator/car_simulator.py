@@ -36,9 +36,9 @@ from urllib.parse import urlparse, parse_qs
 
 # ---------------- virtual room (centimetres) ----------------
 ROOM_W, ROOM_H = 600, 450
-OBSTACLES = [  # x, y, w, h
-    (430, 60, 90, 60),
-    (80, 320, 110, 55),
+OBSTACLES = [  # x, y, w, h (cm), label
+    (430, 60, 90, 60, "table"),
+    (80, 320, 110, 55, "shelf"),
 ]
 FRONT_STOP_CM = 15
 BACK_STOP_CM = 15
@@ -100,7 +100,7 @@ class Car:
         if dy < -1e-6:
             best = min(best, -self.y / dy)
         # obstacles (slab test)
-        for ox, oy, ow, oh in OBSTACLES:
+        for ox, oy, ow, oh, _label in OBSTACLES:
             tmin, tmax = 0.0, best
             ok = True
             for p, d, lo, hi in ((self.x, dx, ox, ox + ow),
@@ -155,6 +155,26 @@ class Car:
         if diff > 0.18:
             return "H", speed
         return "F", speed
+
+    def person_blocked(self, x, y):
+        """Person is a 16 cm radius circle; walls and obstacles block."""
+        if x < 18 or x > ROOM_W - 18 or y < 18 or y > ROOM_H - 18:
+            return True
+        for ox, oy, ow, oh, _label in OBSTACLES:
+            cx = max(ox, min(x, ox + ow))
+            cy = max(oy, min(y, oy + oh))
+            if math.hypot(x - cx, y - cy) < 18:
+                return True
+        return False
+
+    def move_person(self, x, y):
+        """Move with sliding: try full move, then x-only, then y-only."""
+        if not self.person_blocked(x, y):
+            self.person_x, self.person_y = x, y
+        elif not self.person_blocked(x, self.person_y):
+            self.person_x = x
+        elif not self.person_blocked(self.person_x, y):
+            self.person_y = y
 
     def step(self, dt):
         with self.lock:
@@ -212,7 +232,7 @@ class Car:
                     self.person_y += dy / d * step
 
 
-VERSION = "sim-v9-turnfix"
+VERSION = "sim-v10-person"
 CAR = Car()
 USE_WEBCAM = False
 
@@ -352,7 +372,7 @@ button.on{background:var(--accent);color:var(--on-accent);
 a{color:var(--info)}
 </style></head><body>
 <header><div><h1>Human Following Robot — Simulator</h1>
-<div class='sub'>ESP32-CAM · L298N · 4× HC-SR04 · laptop YOLO brain · sim-v9-turnfix ·
+<div class='sub'>ESP32-CAM · L298N · 4× HC-SR04 · laptop YOLO brain · sim-v10-person ·
 <a href='/dashboard' target='_blank'>car dashboard</a></div></div>
 <div class='pill wait' id='statePill'>● WAIT</div></header>
 <div class='grid'>
@@ -364,8 +384,11 @@ a{color:var(--info)}
 <button id='reset'>↺ Reset car</button></div>
 <div class='row'>
 <button data-p='FRONT_REAR'>Front/Rear (straight)</button>
+<!-- Pairing modes held until the real car's wiring is verified
+     (channel A/B test when the car returns). Uncomment to re-enable:
 <button data-p='LEFT_RIGHT'>Left/Right (turn)</button>
-<button data-p='DIAGONAL'>Diagonal (strafe)</button></div></div>
+<button data-p='DIAGONAL'>Diagonal (strafe)</button>
+--></div></div>
 <div style='display:flex;flex-direction:column;gap:16px'>
 <div class='card'><h2>Ultrasonic sensors</h2><div class='sensors'>
 <div class='sensor'><span>Front</span><b id='sF'>--</b><span>cm</span></div>
@@ -439,7 +462,11 @@ function draw(){
   for(y=0;y<=450;y+=50){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(600,y);ctx.stroke();}
   ctx.fillStyle='#15508f';
   for(i=0;i<st.obstacles.length;i++){var o=st.obstacles[i];
-    ctx.fillRect(o[0],o[1],o[2],o[3]);}
+    ctx.fillRect(o[0],o[1],o[2],o[3]);
+    ctx.strokeStyle='#2a5b96';ctx.strokeRect(o[0],o[1],o[2],o[3]);
+    if(o[4]){ctx.fillStyle='#9fc3ea';ctx.font='13px Consolas';
+      ctx.textAlign='center';
+      ctx.fillText(o[4],o[0]+o[2]/2,o[1]+o[3]/2+4);}}
   ctx.strokeStyle='#ffd166';ctx.lineWidth=3;ctx.beginPath();
   for(i=0;i<st.trail.length;i++){var p=st.trail[i];
     if(i)ctx.lineTo(p[0],p[1]);else ctx.moveTo(p[0],p[1]);}
