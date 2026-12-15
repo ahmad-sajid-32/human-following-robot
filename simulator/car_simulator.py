@@ -416,7 +416,7 @@ class Car:
                                       self.person2_y + dy / d * step)
 
 
-VERSION = "v27"
+VERSION = "v28"
 logging.basicConfig(level=logging.INFO,
                     format="%(asctime)s | %(levelname)-5s | %(name)s | %(message)s",
                     datefmt="%H:%M:%S")
@@ -490,14 +490,36 @@ def camera_frame():
     return png_bytes(w, h, rows)
 
 
+def synthetic_frames():
+    while True:
+        yield camera_frame(), "image/png"
+        time.sleep(0.1)
+
+
 def webcam_frames():
+    import os
+    os.environ.setdefault("OPENCV_LOG_LEVEL", "ERROR")
     import cv2  # only needed for --webcam
-    cap = cv2.VideoCapture(0)
+    cap = cv2.VideoCapture(0, cv2.CAP_DSHOW)  # DSHOW avoids MSMF grab spam on Windows
+    fails = 0
+    if not cap.isOpened():
+        log.error("webcam not available (busy or missing) - "
+                  "falling back to synthetic camera")
+        yield from synthetic_frames()
+        return
     while True:
         ok, frame = cap.read()
         if not ok:
+            fails += 1
+            if fails > 30:
+                log.error("webcam stopped delivering frames - "
+                          "falling back to synthetic camera")
+                cap.release()
+                yield from synthetic_frames()
+                return
             time.sleep(0.1)
             continue
+        fails = 0
         ok, jpg = cv2.imencode(".jpg", frame)
         if ok:
             yield jpg.tobytes(), "image/jpeg"
@@ -574,7 +596,7 @@ button.on{background:var(--accent);color:var(--on-accent);
 a{color:var(--info)}
 </style></head><body>
 <header><div><h1>Human Following Robot — Simulator</h1>
-<div class='sub'>ESP32-CAM · L298N · 4× HC-SR04 · laptop YOLO brain · v27 ·
+<div class='sub'>ESP32-CAM · L298N · 4× HC-SR04 · laptop YOLO brain · v28 ·
 <a href='/dashboard' target='_blank'>car dashboard</a></div></div>
 <div class='pill wait' id='statePill'>● WAIT</div></header>
 <div class='grid'>
