@@ -280,28 +280,71 @@ def webcam_frames():
 SIM_PAGE = """<!DOCTYPE html><html><head><meta charset='utf-8'>
 <title>Human Following Robot - Simulator</title>
 <style>
-*{box-sizing:border-box;font-family:'Segoe UI',system-ui,Arial,sans-serif;margin:0}
-body{background:#0b1220;color:#e8eef7;padding:22px}
-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;flex-wrap:wrap;gap:10px}
-h1{font-size:24px}.sub{color:#8fa3bd;font-size:13px;margin-top:3px}
-.pill{background:#22c55e;color:#052e12;padding:8px 18px;border-radius:999px;font-weight:700;font-size:14px}
-.pill.wait{background:#182540;color:#8fa3bd}.pill.lost{background:#f59e0b;color:#3a2400}
-.grid{display:grid;grid-template-columns:1.9fr 1fr;gap:16px;max-width:1400px;margin:auto}
+/* ---- Design tokens: Option C blueprint. One palette, semantic
+   names; every surface below consumes tokens, never raw colours.
+   The car dashboard and laptop overlay will reuse these names. ---- */
+:root{
+  --bg:#0a2a52; --surface:#0d3464; --surface-2:#0a2a52;
+  --border:#2a5b96; --border-strong:#4a86c4;
+  --text:#eaf4ff; --text-muted:#9fc3ea;
+  --accent:#ffd166; --on-accent:#3a2a00;
+  --ok:#4ade80; --warn:#ffd166; --danger:#ff7b72; --info:#7fd4ff;
+  --room:#0c3060; --room-grid:#1d4e89; --obstacle:#15508f;
+  --radius:6px; --radius-lg:10px;
+  --font:'Consolas','SF Mono','Courier New',monospace;
+  --shadow:0 0 0 1px var(--border),0 14px 34px rgba(0,0,0,.35);
+}
+*{box-sizing:border-box;font-family:var(--font);margin:0}
+body{background:
+  linear-gradient(var(--room-grid) 1px,transparent 1px),
+  linear-gradient(90deg,var(--room-grid) 1px,transparent 1px),
+  var(--bg);
+  background-size:34px 34px,34px 34px,auto;
+  color:var(--text);padding:22px}
+header{display:flex;justify-content:space-between;align-items:center;
+  margin-bottom:16px;flex-wrap:wrap;gap:10px;max-width:1400px;margin-inline:auto}
+h1{font-size:23px;letter-spacing:1px;text-transform:uppercase}
+h1::before{content:'▣ ';color:var(--accent)}
+.sub{color:var(--text-muted);font-size:13px;margin-top:4px}
+.pill{background:var(--accent);color:var(--on-accent);padding:8px 18px;
+  border-radius:999px;font-weight:700;font-size:14px;letter-spacing:1px}
+.pill.wait{background:var(--surface-2);color:var(--text-muted);
+  border:1px dashed var(--border-strong)}
+.pill.lost{background:var(--warn);color:var(--on-accent)}
+.grid{display:grid;grid-template-columns:1.9fr 1fr;gap:16px;
+  max-width:1400px;margin:auto}
 @media(max-width:900px){.grid{grid-template-columns:1fr}}
-.card{background:#111a2c;border:1px solid #22314d;border-radius:18px;padding:16px;box-shadow:0 10px 30px rgba(0,0,0,.45)}
-.card h2{font-size:13px;text-transform:uppercase;letter-spacing:1.5px;color:#8fa3bd;margin-bottom:12px}
-canvas{width:100%;border-radius:12px;background:#0e1729;touch-action:none;cursor:grab}
+.card{background:var(--surface);border:1px solid var(--border);
+  border-radius:var(--radius-lg);padding:16px;box-shadow:var(--shadow);
+  position:relative}
+.card::before,.card::after{content:'+';position:absolute;color:var(--border-strong);
+  font-size:14px;line-height:1}
+.card::before{top:4px;left:7px}.card::after{bottom:4px;right:7px}
+.card h2{font-size:12px;text-transform:uppercase;letter-spacing:2px;
+  color:var(--text-muted);margin-bottom:12px;
+  border-bottom:1px dashed var(--border);padding-bottom:8px}
+canvas{width:100%;border-radius:var(--radius);background:var(--room);
+  border:1px solid var(--border);touch-action:none;cursor:grab}
 .sensors{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.sensor{background:#182540;border-radius:12px;padding:12px;text-align:center}
-.sensor b{font-size:28px;display:block}.sensor span{color:#8fa3bd;font-size:12px;text-transform:uppercase;letter-spacing:1px}
-.warn{color:#f59e0b!important}.danger{color:#ef4444!important}
+.sensor{background:var(--surface-2);border:1px dashed var(--border);
+  border-radius:var(--radius);padding:12px;text-align:center}
+.sensor b{font-size:28px;display:block}
+.sensor span{color:var(--text-muted);font-size:11px;
+  text-transform:uppercase;letter-spacing:2px}
+.warn{color:var(--warn)!important}.danger{color:var(--danger)!important}
 .pad{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
-button{background:#182540;color:#e8eef7;border:1px solid #22314d;border-radius:12px;padding:13px 6px;font-size:15px;cursor:pointer;user-select:none;touch-action:none}
-button:hover{border-color:#38bdf8}button.on{background:#22c55e;color:#052e12;font-weight:700;border-color:#22c55e}
-.pad .go{background:#22c55e;color:#052e12;font-weight:700}
-.row{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}.row button{flex:1;min-width:140px}
-.log{font-size:13px;line-height:1.9;color:#8fa3bd;font-family:Consolas,monospace;white-space:pre-wrap}
-a{color:#38bdf8}
+button{background:var(--surface-2);color:var(--text);
+  border:1px solid var(--border);border-radius:var(--radius);
+  padding:13px 6px;font-size:14px;cursor:pointer;user-select:none;
+  touch-action:none;letter-spacing:.5px;transition:border-color .15s,background .15s}
+button:hover{border-color:var(--accent);color:var(--accent)}
+button.on{background:var(--accent);color:var(--on-accent);
+  font-weight:700;border-color:var(--accent)}
+.pad .go{background:var(--accent);color:var(--on-accent);font-weight:700}
+.row{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+.row button{flex:1;min-width:140px}
+.log{font-size:13px;line-height:1.9;color:var(--text-muted);white-space:pre-wrap}
+a{color:var(--info)}
 </style></head><body>
 <header><div><h1>Human Following Robot — Simulator</h1>
 <div class='sub'>ESP32-CAM · L298N · 4× HC-SR04 · laptop YOLO brain ·
@@ -360,33 +403,33 @@ function fmt(v){return v>=999?'--':v;}
 function sensor(id,v){const el=document.getElementById(id);el.textContent=fmt(v);
 el.className=v<15?'danger':(v<40?'warn':'');}
 function draw(){if(!st)return;ctx.clearRect(0,0,600,450);
-ctx.strokeStyle='#1c2a44';ctx.lineWidth=1;
+ctx.strokeStyle='#1d4e89';ctx.lineWidth=1;
 for(let x=0;x<=600;x+=50){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,450);ctx.stroke();}
 for(let y=0;y<=450;y+=50){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(600,y);ctx.stroke();}
-ctx.fillStyle='#24365a';st.obstacles.forEach(o=>{
+ctx.fillStyle='#15508f';st.obstacles.forEach(o=>{
 ctx.beginPath();ctx.roundRect(o[0],o[1],o[2],o[3],8);ctx.fill();});
-ctx.strokeStyle='#22c55e';ctx.lineWidth=3;ctx.setLineDash([6,6]);ctx.beginPath();
+ctx.strokeStyle='#ffd166';ctx.lineWidth=3;ctx.setLineDash([6,6]);ctx.beginPath();
 st.trail.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));ctx.stroke();
 ctx.setLineDash([]);
 [[0,st.F],[Math.PI,st.B],[-Math.PI/2,st.L],[Math.PI/2,st.R]].forEach(([off,d])=>{
-ctx.strokeStyle='#38bdf8';ctx.lineWidth=2;ctx.setLineDash([4,4]);ctx.beginPath();
+ctx.strokeStyle='#7fd4ff';ctx.lineWidth=2;ctx.setLineDash([4,4]);ctx.beginPath();
 ctx.moveTo(st.x,st.y);
 ctx.lineTo(st.x+Math.cos(st.heading+off)*Math.min(d,220),
 st.y+Math.sin(st.heading+off)*Math.min(d,220));ctx.stroke();ctx.setLineDash([]);});
 ctx.save();ctx.translate(st.x,st.y);ctx.rotate(st.heading);
-ctx.fillStyle=st.blocked?'#ef4444':'#e8eef7';
+ctx.fillStyle=st.blocked?'#ff7b72':'#eaf4ff';
 ctx.beginPath();ctx.roundRect(-34,-20,68,40,10);ctx.fill();
-ctx.fillStyle='#334155';ctx.beginPath();ctx.roundRect(-20,-13,34,26,6);ctx.fill();
-ctx.fillStyle='#0b1220';
+ctx.fillStyle='#15508f';ctx.beginPath();ctx.roundRect(-20,-13,34,26,6);ctx.fill();
+ctx.fillStyle='#0a2a52';
 [[-24,-22],[24,-22],[-24,22],[24,22]].forEach(([x,y])=>{
 ctx.beginPath();ctx.arc(x,y,8,0,7);ctx.fill();});
 ctx.restore();
-ctx.strokeStyle='#22c55e';ctx.lineWidth=2;ctx.setLineDash([4,4]);
+ctx.strokeStyle='#ffd166';ctx.lineWidth=2;ctx.setLineDash([4,4]);
 ctx.beginPath();ctx.arc(st.person[0],st.person[1],26,0,7);ctx.stroke();ctx.setLineDash([]);
-ctx.fillStyle='#22c55e';ctx.beginPath();
+ctx.fillStyle='#ffd166';ctx.beginPath();
 ctx.arc(st.person[0],st.person[1],16,0,7);ctx.fill();
 const dist=Math.round(Math.hypot(st.person[0]-st.x,st.person[1]-st.y));
-ctx.fillStyle='#cbd5e1';ctx.font='14px Segoe UI';ctx.textAlign='center';
+ctx.fillStyle='#eaf4ff';ctx.font='14px Consolas';ctx.textAlign='center';
 ctx.fillText('person · '+dist+' cm',st.person[0],st.person[1]-36);
 sensor('sF',st.F);sensor('sB',st.B);sensor('sL',st.L);sensor('sR',st.R);
 document.getElementById('driveTitle').textContent=
