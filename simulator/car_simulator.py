@@ -68,6 +68,7 @@ class Car:
         self.wait_person = None  # person position when we gave up
         self.wall_side = None    # 'L'/'R': obstacle kept on this side
         self.wall_until = 0.0
+        self.last_side = 1       # sign of diff when person last in front
         self.walk2_target = (120.0, 110.0)
         self.blocked = False
         self.chan_a = self.chan_b = 0
@@ -197,7 +198,12 @@ class Car:
             self.escaping = False
             # Bug algorithm: follow the obstacle edge instead of
             # charging at the person through it again.
-            self.wall_side = "L" if dist_l < dist_r else "R"  # obstacle side
+            # obstacle side, but travel direction must head toward
+            # the person, not the long way around the room
+            to_person = math.atan2(self.person_y - self.y,
+                                   self.person_x - self.x)
+            rel = (to_person - self.heading + math.pi) % (2 * math.pi) - math.pi
+            self.wall_side = "R" if rel > 0 else "L"
             self.wall_until = time.time() + 12
             self.log(f"wall-following obstacle on {self.wall_side} side")
         if self.escaping:
@@ -246,6 +252,13 @@ class Car:
             diff -= 2 * math.pi
         while diff < -math.pi:
             diff += 2 * math.pi
+        if abs(diff) < 2.6:
+            self.last_side = 1 if diff >= 0 else -1
+        elif abs(diff) > 2.9:
+            # Person directly behind: angle wraps at +/-pi and the
+            # turn direction flips on centimetres. Use the side the
+            # person was last seen leaving the frame instead.
+            return ("R" if self.last_side > 0 else "L"), 215
         if dist < 55:
             # Near zone: never stop-then-turn. Off-centre -> reverse
             # arc to fix position while backing to distance. Nose
@@ -402,7 +415,7 @@ class Car:
                                       self.person2_y + dy / d * step)
 
 
-VERSION = "v23"
+VERSION = "v24"
 CAR = Car()
 USE_WEBCAM = False
 
@@ -556,7 +569,7 @@ button.on{background:var(--accent);color:var(--on-accent);
 a{color:var(--info)}
 </style></head><body>
 <header><div><h1>Human Following Robot — Simulator</h1>
-<div class='sub'>ESP32-CAM · L298N · 4× HC-SR04 · laptop YOLO brain · v23 ·
+<div class='sub'>ESP32-CAM · L298N · 4× HC-SR04 · laptop YOLO brain · v24 ·
 <a href='/dashboard' target='_blank'>car dashboard</a></div></div>
 <div class='pill wait' id='statePill'>● WAIT</div></header>
 <div class='grid'>
