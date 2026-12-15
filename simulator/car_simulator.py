@@ -377,7 +377,16 @@ a{color:var(--info)}
 <div class='card'><h2>Event log</h2><div class='log' id='events'></div></div>
 </div></div>
 <script>
-const cv=document.getElementById('c'),ctx=cv.getContext('2d');let st=null,drag=false,timer=null;
+const cv=document.getElementById('c'),ctx=cv.getContext('2d');let drag=false,timer=null;
+let st={x:150,y:225,heading:0,cmd:'S',speed:0,chanA:0,chanB:0,blocked:false,
+pairing:'FRONT_REAR',person:[380,225],obstacles:[[430,60,90,60],[80,320,80,80]],
+events:['waiting for simulator state...'],trail:[],autoWalk:false,follow:false,
+F:999,B:999,L:999,R:999};
+window.onerror=function(msg,src,line){
+const el=document.getElementById('events');
+if(el)el.textContent='JS ERROR line '+line+': '+msg;
+const p=document.getElementById('statePill');
+if(p){p.textContent='● ERROR';p.className='pill lost';}};
 if(!ctx.roundRect){CanvasRenderingContext2D.prototype.roundRect=
 function(x,y,w,h){this.rect(x,y,w,h);return this;};}
 document.querySelectorAll('button[data-p]').forEach(b=>b.onclick=()=>
@@ -405,7 +414,7 @@ setInterval(()=>fetch('/sim/state').then(r=>r.json()).then(j=>{st=j;draw();})
 function fmt(v){return v>=999?'--':v;}
 function sensor(id,v){const el=document.getElementById(id);el.textContent=fmt(v);
 el.className=v<15?'danger':(v<40?'warn':'');}
-function draw(){if(!st)return;ctx.clearRect(0,0,600,450);
+function draw(){ctx.clearRect(0,0,600,450);
 ctx.strokeStyle='#1d4e89';ctx.lineWidth=1;
 for(let x=0;x<=600;x+=50){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,450);ctx.stroke();}
 for(let y=0;y<=450;y+=50){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(600,y);ctx.stroke();}
@@ -450,6 +459,7 @@ document.getElementById('events').textContent=st.events.join('\n');
 const w=document.getElementById('walk');
 w.textContent='Person auto-walk: '+(st.autoWalk?'on':'off');
 w.className=st.autoWalk?'on':'';}
+draw();
 </script></body></html>"""
 
 DASHBOARD_PAGE = SIM_PAGE  # replaced below from firmware-style template
