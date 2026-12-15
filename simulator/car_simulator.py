@@ -149,6 +149,14 @@ class Car:
             diff -= 2 * math.pi
         while diff < -math.pi:
             diff += 2 * math.pi
+        if dist < 38:
+            # too close: reverse away, arcing toward the person's
+            # side (Q/E) to keep facing them, like the laptop script
+            if diff < -0.18:
+                return "Q", 185
+            if diff > 0.18:
+                return "E", 185
+            return "B", 185
         if dist < 55:
             return "S", 0
         speed = 255 if dist > 160 else 185
@@ -257,7 +265,7 @@ class Car:
                                                 self.person_y)
 
 
-VERSION = "v14"
+VERSION = "v15"
 CAR = Car()
 USE_WEBCAM = False
 
@@ -397,7 +405,7 @@ button.on{background:var(--accent);color:var(--on-accent);
 a{color:var(--info)}
 </style></head><body>
 <header><div><h1>Human Following Robot — Simulator</h1>
-<div class='sub'>ESP32-CAM · L298N · 4× HC-SR04 · laptop YOLO brain · v14 ·
+<div class='sub'>ESP32-CAM · L298N · 4× HC-SR04 · laptop YOLO brain · v15 ·
 <a href='/dashboard' target='_blank'>car dashboard</a></div></div>
 <div class='pill wait' id='statePill'>● WAIT</div></header>
 <div class='grid'>
@@ -586,6 +594,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send_body(dashboard_page())
         elif u.path == "/cmd":
             with CAR.lock:
+                if q.get("src") != "ui" and CAR.follow and CAR.dash_follow:
+                    CAR.follow = False   # laptop brain takes over
+                    CAR.log("laptop script driving (autopilot off)")
                 if q.get("src") == "ui" and (CAR.follow or CAR.dash_follow):
                     CAR.follow = False
                     CAR.dash_follow = False
@@ -637,6 +648,11 @@ class Handler(BaseHTTPRequestHandler):
         elif u.path == "/follow":
             with CAR.lock:
                 CAR.dash_follow = q.get("on") == "1"
+                # In the simulator the toggle also drives the built-in
+                # follow autopilot, so the car moves with no laptop
+                # script running. If the laptop script sends commands
+                # (no src=ui), it takes over from the autopilot.
+                CAR.follow = CAR.dash_follow
                 CAR.log("dashboard follow toggle " +
                         ("ON" if CAR.dash_follow else "off"))
             self.send_body("{}")
