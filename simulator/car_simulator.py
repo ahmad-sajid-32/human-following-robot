@@ -416,7 +416,7 @@ class Car:
                                       self.person2_y + dy / d * step)
 
 
-VERSION = "v31"
+VERSION = "v32"
 logging.basicConfig(level=logging.INFO,
                     format="%(asctime)s | %(levelname)-5s | %(name)s | %(message)s",
                     datefmt="%H:%M:%S")
@@ -512,42 +512,63 @@ def synthetic_frames():
         time.sleep(0.1)
 
 
-_WEBCAM_DEAD = False
+class SharedWebcam:
+    """ONE VideoCapture shared by every stream client. Windows
+    webcams serve a single opener; dashboard + follow script +
+    room page each opening their own capture starved each other."""
+
+    def __init__(self):
+        import threading
+        self.lock = threading.Lock()
+        self.frame = None
+        self.dead = False
+        self.started = False
+
+    def _run(self):
+        import os
+        os.environ.setdefault("OPENCV_LOG_LEVEL", "ERROR")
+        import cv2
+        cap = cv2.VideoCapture(0, cv2.CAP_DSHOW)
+        if not cap.isOpened():
+            cap = cv2.VideoCapture(0)  # fall back to default backend
+        fails = 0
+        while True:
+            ok, frame = cap.read()
+            if not ok:
+                fails += 1
+                if fails > 50:
+                    self.dead = True
+                    log.error("webcam not delivering frames - "
+                              "synthetic camera fallback")
+                    cap.release()
+                    return
+                time.sleep(0.1)
+                continue
+            fails = 0
+            ok, jpg = cv2.imencode(".jpg", frame)
+            if ok:
+                with self.lock:
+                    self.frame = jpg.tobytes()
+
+    def frames(self):
+        import threading
+        if not self.started:
+            self.started = True
+            threading.Thread(target=self._run, daemon=True).start()
+        while not self.dead:
+            with self.lock:
+                data = self.frame
+            if data:
+                yield data, "image/jpeg"
+            time.sleep(0.05)
+        yield from synthetic_frames()
+
+
+WEBCAM = SharedWebcam()
 
 
 def webcam_frames():
-    global _WEBCAM_DEAD
-    if _WEBCAM_DEAD:
-        yield from synthetic_frames()
-        return
-    import os
-    os.environ.setdefault("OPENCV_LOG_LEVEL", "ERROR")
-    import cv2  # only needed for --webcam
-    cap = cv2.VideoCapture(0, cv2.CAP_DSHOW)  # DSHOW avoids MSMF grab spam on Windows
-    fails = 0
-    if not cap.isOpened():
-        _WEBCAM_DEAD = True
-        log.error("webcam not available (busy or missing) - "
-                  "falling back to synthetic camera")
-        yield from synthetic_frames()
-        return
-    while True:
-        ok, frame = cap.read()
-        if not ok:
-            fails += 1
-            if fails > 30:
-                _WEBCAM_DEAD = True
-                log.error("webcam stopped delivering frames - "
-                          "falling back to synthetic camera")
-                cap.release()
-                yield from synthetic_frames()
-                return
-            time.sleep(0.1)
-            continue
-        fails = 0
-        ok, jpg = cv2.imencode(".jpg", frame)
-        if ok:
-            yield jpg.tobytes(), "image/jpeg"
+    yield from WEBCAM.frames()
 
 
 # ---------------- pages ----------------
@@ -621,7 +642,7 @@ button.on{background:var(--accent);color:var(--on-accent);
 a{color:var(--info)}
 </style></head><body>
 <header><div><h1>Human Following Robot — Simulator</h1>
-<div class='sub'>ESP32-CAM · L298N · 4× HC-SR04 · laptop YOLO brain · v31 ·
+<div class='sub'>ESP32-CAM · L298N · 4× HC-SR04 · laptop YOLO brain · v32 ·
 <a href='/dashboard' target='_blank'>car dashboard</a></div></div>
 <div class='pill wait' id='statePill'>● WAIT</div></header>
 <div class='grid'>
