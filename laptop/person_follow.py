@@ -795,6 +795,8 @@ def main() -> None:
                 cmd, reason, height_frac, sensors.front())
             if stuck_cmd == "S" and cmd != "S":
                 cmd, speed = "S", 0
+            if speed is None:
+                speed = 0 if cmd == "S" else SPEED_SLOW
             # Bug algorithm: once reverse-out finishes, follow the
             # obstacle edge instead of charging through it again.
             reversing_out = "reversing out" in reason

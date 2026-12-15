@@ -416,7 +416,7 @@ class Car:
                                       self.person2_y + dy / d * step)
 
 
-VERSION = "v29"
+VERSION = "v30"
 logging.basicConfig(level=logging.INFO,
                     format="%(asctime)s | %(levelname)-5s | %(name)s | %(message)s",
                     datefmt="%H:%M:%S")
@@ -491,8 +491,24 @@ def camera_frame():
 
 
 def synthetic_frames():
+    # JPEG when OpenCV is available (MJPEG readers reject PNG parts),
+    # PNG otherwise (browsers accept either)
+    try:
+        import cv2
+        import numpy as np
+    except ImportError:
+        cv2 = None
     while True:
-        yield camera_frame(), "image/png"
+        if cv2 is not None:
+            png = np.frombuffer(camera_frame(), dtype=np.uint8)
+            img = cv2.imdecode(png, cv2.IMREAD_COLOR)
+            ok, jpg = cv2.imencode(".jpg", img)
+            if ok:
+                yield jpg.tobytes(), "image/jpeg"
+            else:
+                yield camera_frame(), "image/png"
+        else:
+            yield camera_frame(), "image/png"
         time.sleep(0.1)
 
 
@@ -596,7 +612,7 @@ button.on{background:var(--accent);color:var(--on-accent);
 a{color:var(--info)}
 </style></head><body>
 <header><div><h1>Human Following Robot — Simulator</h1>
-<div class='sub'>ESP32-CAM · L298N · 4× HC-SR04 · laptop YOLO brain · v29 ·
+<div class='sub'>ESP32-CAM · L298N · 4× HC-SR04 · laptop YOLO brain · v30 ·
 <a href='/dashboard' target='_blank'>car dashboard</a></div></div>
 <div class='pill wait' id='statePill'>● WAIT</div></header>
 <div class='grid'>
