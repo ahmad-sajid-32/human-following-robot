@@ -66,6 +66,8 @@ class Car:
         self.best_dist = None    # closest person distance this episode
         self.blocked_wait = False  # stopped after 2 tries, waiting
         self.wait_person = None  # person position when we gave up
+        self.wall_side = None    # 'L'/'R': obstacle kept on this side
+        self.wall_until = 0.0
         self.walk2_target = (120.0, 110.0)
         self.blocked = False
         self.chan_a = self.chan_b = 0
@@ -193,6 +195,11 @@ class Car:
             self.escape_until = time.time() + 1.2
         if self.escaping and time.time() > self.escape_until:
             self.escaping = False
+            # Bug algorithm: follow the obstacle edge instead of
+            # charging at the person through it again.
+            self.wall_side = "L" if dist_l < dist_r else "R"  # obstacle side
+            self.wall_until = time.time() + 12
+            self.log(f"wall-following obstacle on {self.wall_side} side")
         if self.escaping:
             # Nose against something (table/wall/person): reverse out
             # automatically instead of sitting in safety block. Arc
@@ -202,6 +209,31 @@ class Car:
             if dist_r > dist_l + 15:
                 return "Q", 200
             return "B", 200
+        if self.wall_side:
+            tx0, ty0 = self.person_x, self.person_y
+            # exit when segment to person is clear of obstacles
+            clear = True
+            for ox, oy, ow, oh, _l in OBSTACLES:
+                for i in range(25):
+                    px = self.x + (tx0 - self.x) * i / 24
+                    py = self.y + (ty0 - self.y) * i / 24
+                    if ox - 25 < px < ox + ow + 25 and oy - 25 < py < oy + oh + 25:
+                        clear = False
+            if clear or time.time() > self.wall_until:
+                self.wall_side = None
+                self.escape_tries = 0
+                self.log("wall-follow done, resuming follow")
+            else:
+                side_d = dist_l if self.wall_side == "L" else dist_r
+                # keep obstacle ~45 cm on the chosen side; if front
+                # blocks, turn away from the obstacle side
+                if dist_f < 35:
+                    return ("R" if self.wall_side == "L" else "L"), 200
+                if side_d > 70:      # drifting away: arc toward it
+                    return ("G" if self.wall_side == "L" else "H"), 185
+                if side_d < 28:      # too close: arc away
+                    return ("H" if self.wall_side == "L" else "G"), 185
+                return "F", 185
         tx, ty = ((self.person2_x, self.person2_y)
                   if self.two_person and self.locked == 2
                   else (self.person_x, self.person_y))
@@ -368,7 +400,7 @@ class Car:
                                       self.person2_y + dy / d * step)
 
 
-VERSION = "v21"
+VERSION = "v22"
 CAR = Car()
 USE_WEBCAM = False
 
@@ -522,7 +554,7 @@ button.on{background:var(--accent);color:var(--on-accent);
 a{color:var(--info)}
 </style></head><body>
 <header><div><h1>Human Following Robot — Simulator</h1>
-<div class='sub'>ESP32-CAM · L298N · 4× HC-SR04 · laptop YOLO brain · v21 ·
+<div class='sub'>ESP32-CAM · L298N · 4× HC-SR04 · laptop YOLO brain · v22 ·
 <a href='/dashboard' target='_blank'>car dashboard</a></div></div>
 <div class='pill wait' id='statePill'>● WAIT</div></header>
 <div class='grid'>

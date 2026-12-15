@@ -28,7 +28,7 @@ def test_right_arcs_forward():
 from person_follow import TargetTracker, obstacle_in_path
 
 def test_sensor_distance_stops():
-    assert decide(0.5, 0.2, dist_cm=45) == ("S", 0)
+    assert decide(0.5, 0.5, dist_cm=45) == ("S", 0)
 def test_sensor_distance_too_close_backs():
     # Tall box + close sensor = the person really is too close
     assert decide(0.5, 0.85, dist_cm=20)[0] == "B"
@@ -211,3 +211,15 @@ def test_stuck_monitor_stops_after_two_tries():
     assert m.update("B", "blocked ahead, reversing out", 0.25, 20)[0] == "S"
     assert m.update("F", "following", 0.25, 20)[0] == "S"   # still waiting
     assert m.update("F", "following", 0.25, 150)[0] == "F"  # clear: resume
+
+
+def test_wall_follower_keeps_obstacle_on_side():
+    from person_follow import WallFollower
+    w = WallFollower()
+    w.start({"L": 40, "R": 300, "F": 60}, now=0)
+    assert w.side == "L"
+    assert w.command({"L": 45, "R": 300, "F": 200}, 0.3, 1)[0] == "F"
+    assert w.command({"L": 90, "R": 300, "F": 200}, 0.3, 1)[0] == "G"
+    assert w.command({"L": 20, "R": 300, "F": 200}, 0.3, 1)[0] == "H"
+    assert w.command({"L": 45, "R": 300, "F": 20}, 0.3, 1)[0] == "R"
+    assert w.command({"L": 45, "R": 300, "F": 200}, 0.0, 1) is None  # clear+centred

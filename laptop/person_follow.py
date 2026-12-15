@@ -424,6 +424,46 @@ class StuckMonitor:
         return cmd, None, reason
 
 
+class WallFollower:
+    """Bug-algorithm obstacle bypass for the real car: after a
+    reverse-out, drive along the obstacle edge keeping it ~45 cm
+    on the side sensor, instead of charging at the person through
+    it again. Exits when the front is clear and the person is
+    roughly centred, or after a timeout (then StuckMonitor's
+    2-try stop is the final fallback)."""
+
+    def __init__(self, timeout=10.0):
+        self.side = None
+        self.until = 0.0
+        self.timeout = timeout
+
+    def start(self, sensors, now):
+        left = sensors.get("L") or 999
+        right = sensors.get("R") or 999
+        self.side = "L" if left < right else "R"
+        self.until = now + self.timeout
+
+    def command(self, sensors, offset, now):
+        """Returns (cmd, speed, reason) or None when not wall-following."""
+        if not self.side:
+            return None
+        front = sensors.get("F") or 999
+        if now > self.until or (front > 120 and abs(offset) < 0.18):
+            self.side = None
+            return None
+        side_d = sensors.get(self.side) or 999
+        if front < 35:
+            return ("R" if self.side == "L" else "L"), SPEED_TURN, \
+                f"wall-follow: turning along obstacle ({self.side})"
+        if side_d > 70:
+            return ("G" if self.side == "L" else "H"), SPEED_SLOW, \
+                "wall-follow: arcing toward obstacle edge"
+        if side_d < 28:
+            return ("H" if self.side == "L" else "G"), SPEED_SLOW, \
+                "wall-follow: arcing away from obstacle"
+        return "F", SPEED_SLOW, "wall-follow: driving along obstacle"
+
+
 class TargetTracker:
     """Locks onto ONE person and keeps following that same person.
 
@@ -574,6 +614,8 @@ def main() -> None:
     stable_cmd, pending_cmd, pending_count = "S", None, 0
     tracker = TargetTracker()
     stuck = StuckMonitor()
+    wall = WallFollower()
+    was_reversing_out = False
     sensors = SensorPoller(CAR)
     last_offset, last_seen_at = None, 0.0
     cx_ema, h_ema = Ema(), Ema()
@@ -685,6 +727,15 @@ def main() -> None:
                 cmd, reason, height_frac, sensors.front())
             if stuck_cmd == "S" and cmd != "S":
                 cmd, speed = "S", 0
+            # Bug algorithm: once reverse-out finishes, follow the
+            # obstacle edge instead of charging through it again.
+            reversing_out = "reversing out" in reason
+            if was_reversing_out and not reversing_out and cmd != "S":
+                wall.start(sensors.distances, now)
+            was_reversing_out = reversing_out
+            wall_cmd = wall.command(sensors.distances, cx - 0.5, now)
+            if wall_cmd and cmd != "S":
+                cmd, speed, reason = wall_cmd
             cv2.putText(frame, reason, (20, 115),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255), 2)
             if blocking and cmd in ("F", "G", "H"):
