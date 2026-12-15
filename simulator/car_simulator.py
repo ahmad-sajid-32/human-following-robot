@@ -38,7 +38,7 @@ from urllib.parse import urlparse, parse_qs
 ROOM_W, ROOM_H = 600, 450
 OBSTACLES = [  # x, y, w, h (cm), label
     (430, 60, 90, 60, "table"),
-    (80, 320, 110, 55, "shelf"),
+    (80, 320, 110, 55, "chair"),
 ]
 FRONT_STOP_CM = 15
 BACK_STOP_CM = 15
