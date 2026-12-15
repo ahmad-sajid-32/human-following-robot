@@ -53,7 +53,7 @@ def test_obstacle_at_sensor_not_person():
     # Sensor says 12 cm but person box is small (person far behind a box)
     cmd, _, why = decide_explain(0.5, 0.25, dist_cm=12,
                                  sensors={"F":12,"B":200,"L":200,"R":200})
-    assert cmd == "S" and "obstacle" in why
+    assert cmd == "B" and "reversing out" in why  # auto reverse-out
 def test_obstacle_arcs_to_freer_side():
     cmd, _, why = decide_explain(0.5, 0.25, dist_cm=40,
                                  sensors={"F":40,"B":200,"L":250,"R":60})
