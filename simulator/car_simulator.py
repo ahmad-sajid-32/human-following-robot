@@ -212,7 +212,7 @@ class Car:
         if self.wall_side:
             tx0, ty0 = self.person_x, self.person_y
             # exit when segment to person is clear of obstacles
-            clear = True
+            clear = dist_f > 70
             for ox, oy, ow, oh, _l in OBSTACLES:
                 for i in range(25):
                     px = self.x + (tx0 - self.x) * i / 24
@@ -221,7 +221,9 @@ class Car:
                         clear = False
             if clear or time.time() > self.wall_until:
                 self.wall_side = None
-                self.escape_tries = 0
+                # do NOT reset escape tries here: only real progress
+                # toward the person resets them, else wall-follow ->
+                # charge -> escape loops forever around one obstacle
                 self.log("wall-follow done, resuming follow")
             else:
                 side_d = dist_l if self.wall_side == "L" else dist_r
@@ -400,7 +402,7 @@ class Car:
                                       self.person2_y + dy / d * step)
 
 
-VERSION = "v22"
+VERSION = "v23"
 CAR = Car()
 USE_WEBCAM = False
 
@@ -554,7 +556,7 @@ button.on{background:var(--accent);color:var(--on-accent);
 a{color:var(--info)}
 </style></head><body>
 <header><div><h1>Human Following Robot — Simulator</h1>
-<div class='sub'>ESP32-CAM · L298N · 4× HC-SR04 · laptop YOLO brain · v22 ·
+<div class='sub'>ESP32-CAM · L298N · 4× HC-SR04 · laptop YOLO brain · v23 ·
 <a href='/dashboard' target='_blank'>car dashboard</a></div></div>
 <div class='pill wait' id='statePill'>● WAIT</div></header>
 <div class='grid'>
