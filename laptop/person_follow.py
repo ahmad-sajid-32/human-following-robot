@@ -884,12 +884,12 @@ def main() -> None:
             main._q_state, _qm = quality.update(frame, gray, shake)
         q_state = main._q_state
         speed_cap = QUALITY_SPEED_CAPS[q_state]
-        if cap is not None:
+        if speed_cap is not None:
             speed = min(speed, speed_cap)
         if q_state != "clear":
             cv2.putText(frame, QUALITY_LABELS[q_state],
                         (20, 145), cv2.FONT_HERSHEY_SIMPLEX, 0.8,
-                        (0, 165, 255) if cap else (200, 200, 200), 2)
+                        (0, 165, 255) if speed_cap else (200, 200, 200), 2)
         if shake > SHAKE_THRESHOLD and cmd in ("F", "G", "H"):
             speed = min(speed, SHAKE_SPEED_CAP)
             cv2.putText(frame, f"ROUGH SURFACE? shake {shake:.0f}",
