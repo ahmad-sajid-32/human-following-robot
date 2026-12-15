@@ -404,8 +404,8 @@ function send(c){debugLog('press '+c+' -> /cmd');
 fetch('/cmd?d='+c+'&s='+(c=='S'?0:210))
 .then(r=>r.json()).then(j=>debugLog('  server cmd='+j.cmd))
 .catch(e=>debugLog('  FETCH FAILED '+e));}
-function debugLog(m){const el=document.getElementById('events');
-if(el)el.textContent=m+'\n'+el.textContent.split('\n').slice(0,7).join('\n');
+const localLog=[];
+function debugLog(m){localLog.unshift(m);localLog.splice(4);
 console.log('[sim]',m);}
 document.querySelectorAll('button[data-cmd]').forEach(b=>{const c=b.dataset.cmd;
 b.addEventListener('pointerdown',e=>{e.preventDefault();send(c);
@@ -463,7 +463,8 @@ fb.textContent=st.follow?'■ Stop following':'▶ Follow person';
 fb.className=st.follow?'on':'';
 document.querySelectorAll('button[data-p]').forEach(b=>
 b.className=b.dataset.p==st.pairing?'on':'');
-document.getElementById('events').textContent=st.events.join('\n');
+document.getElementById('events').textContent=
+localLog.concat(st.events).join('\n');
 const w=document.getElementById('walk');
 w.textContent='Person auto-walk: '+(st.autoWalk?'on':'off');
 w.className=st.autoWalk?'on':'';}
