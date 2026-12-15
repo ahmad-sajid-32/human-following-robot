@@ -54,7 +54,7 @@ class Car:
         self.cmd = "S"
         self.speed = 0
         self.last_cmd = time.time()
-        self.pairing = "FRONT_REAR"   # matches firmware default
+        self.pairing = "LEFT_RIGHT"   # default mode (Ahmad, 15 Dec 2026)
         self.person_x, self.person_y = 380.0, 225.0
         self.blocked = False
         self.chan_a = self.chan_b = 0
@@ -253,7 +253,7 @@ class Car:
                                                 self.person_y)
 
 
-VERSION = "sim-v11-carbody"
+VERSION = "sim-v12-leftright"
 CAR = Car()
 USE_WEBCAM = False
 
@@ -393,7 +393,7 @@ button.on{background:var(--accent);color:var(--on-accent);
 a{color:var(--info)}
 </style></head><body>
 <header><div><h1>Human Following Robot — Simulator</h1>
-<div class='sub'>ESP32-CAM · L298N · 4× HC-SR04 · laptop YOLO brain · sim-v11-carbody ·
+<div class='sub'>ESP32-CAM · L298N · 4× HC-SR04 · laptop YOLO brain · sim-v12-leftright ·
 <a href='/dashboard' target='_blank'>car dashboard</a></div></div>
 <div class='pill wait' id='statePill'>● WAIT</div></header>
 <div class='grid'>
@@ -404,10 +404,10 @@ a{color:var(--info)}
 <button id='walk'>Person auto-walk: off</button>
 <button id='reset'>↺ Reset car</button></div>
 <div class='row'>
-<button data-p='FRONT_REAR'>Front/Rear (straight)</button>
-<!-- Pairing modes held until the real car's wiring is verified
-     (channel A/B test when the car returns). Uncomment to re-enable:
 <button data-p='LEFT_RIGHT'>Left/Right (turn)</button>
+<!-- Other pairing modes held until the real car's behaviour is seen.
+     Uncomment to re-enable:
+<button data-p='FRONT_REAR'>Front/Rear (straight)</button>
 <button data-p='DIAGONAL'>Diagonal (strafe)</button>
 --></div></div>
 <div style='display:flex;flex-direction:column;gap:16px'>
@@ -438,7 +438,7 @@ window.onerror=function(msg,url,line){
 var cv=document.getElementById('c'),ctx=cv.getContext('2d');
 var drag=false,timer=null,localLog=[];
 var st={x:150,y:225,heading:0,cmd:'S',speed:0,chanA:0,chanB:0,blocked:false,
-pairing:'FRONT_REAR',person:[380,225],obstacles:[[430,60,90,60],[80,320,80,80]],
+pairing:'LEFT_RIGHT',person:[380,225],obstacles:[[430,60,90,60],[80,320,80,80]],
 events:['script alive, waiting for state...'],trail:[],autoWalk:false,
 follow:false,F:999,B:999,L:999,R:999};
 function debugLog(m){localLog.unshift(m);localLog.splice(4);
