@@ -811,9 +811,9 @@ def main() -> None:
         shake = shake_score(prev_gray, gray)
         prev_gray = gray
         q_state, _qm = quality.update(frame, gray, shake)
-        cap = QUALITY_SPEED_CAPS[q_state]
+        speed_cap = QUALITY_SPEED_CAPS[q_state]
         if cap is not None:
-            speed = min(speed, cap)
+            speed = min(speed, speed_cap)
         if q_state != "clear":
             cv2.putText(frame, QUALITY_LABELS[q_state],
                         (20, 145), cv2.FONT_HERSHEY_SIMPLEX, 0.8,
