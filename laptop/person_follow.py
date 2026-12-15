@@ -144,9 +144,12 @@ def visibility_score(gray) -> float:
     Calibrate FOG_THRESHOLD against your own room footage."""
     import numpy as np
     g = gray.astype("float32")
-    dx = np.diff(g, axis=1)
-    dy = np.diff(g, axis=0)
-    return float((dx * dx).mean() + (dy * dy).mean())
+    dx = float((np.diff(g, axis=1) ** 2).mean())
+    dy = float((np.diff(g, axis=0) ** 2).mean())
+    # Weaker direction wins: motion blur destroys gradients along the
+    # motion axis but preserves the perpendicular ones, so a sum
+    # would call a smeared frame sharp.
+    return float(2 * dx * dy / (dx + dy + 1e-6))
 
 
 FOG_THRESHOLD = 120.0   # legacy blur threshold (see fog_index)
@@ -268,13 +271,36 @@ def image_quality(frame_bgr, gray, shake=0.0):
         return "fog", m
     if brightness < 55 and noise > 0.55:
         return "low_light", m
-    if sharp < FOG_THRESHOLD and shake > SHAKE_THRESHOLD:
-        return "motion_blur", m
-    if sharp < FOG_THRESHOLD and local_ratio < 0.35:
-        return "dirty_lens", m
-    if sharp < FOG_THRESHOLD:
-        return "out_of_focus", m
-    return "clear", m
+    return "clear", m   # blur causes decided by QualityMonitor
+
+
+class QualityMonitor:
+    """Self-calibrating blur detection. Absolute sharpness thresholds
+    do not transfer between scenes (a high-contrast room looks sharp
+    even blurred), so blur = sharpness collapsed below 45% of the
+    best this camera has seen recently. Fog/low-light are absolute
+    (veil/brightness), blur causes are separated by shake and by
+    whether softness is localised (dirty lens) or uniform (focus)."""
+    def __init__(self):
+        self.baseline = None
+    def update(self, frame_bgr, gray, shake=0.0):
+        state, m = image_quality(frame_bgr, gray, shake)
+        sharp = m["sharp"]
+        if self.baseline is None or sharp > self.baseline:
+            self.baseline = sharp
+        else:
+            self.baseline *= 0.999     # slow decay, scene can change
+        blurred = (self.baseline > 0 and
+                   sharp < 0.45 * self.baseline)
+        if state in ("fog", "low_light"):
+            return state, m
+        if blurred and shake > SHAKE_THRESHOLD:
+            return "motion_blur", m
+        if blurred and m["local_ratio"] < 0.35:
+            return "dirty_lens", m
+        if blurred:
+            return "out_of_focus", m
+        return "clear", m
 
 
 # Speed caps per state; None = warn only, do not slow the car.
@@ -493,6 +519,7 @@ def main() -> None:
     writer = None
     prev_gray, prev_state = None, None
     seen_events = set()       # snapshot once per event appearance
+    quality = QualityMonitor()
     import os
     if args.snapshots:
         os.makedirs("snapshots", exist_ok=True)
@@ -645,7 +672,7 @@ def main() -> None:
         vis = visibility_score(gray)
         shake = shake_score(prev_gray, gray)
         prev_gray = gray
-        q_state, _qm = image_quality(frame, gray, shake)
+        q_state, _qm = quality.update(frame, gray, shake)
         cap = QUALITY_SPEED_CAPS[q_state]
         if cap is not None:
             speed = min(speed, cap)

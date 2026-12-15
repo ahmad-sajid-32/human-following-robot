@@ -158,14 +158,22 @@ def test_quality_low_light():
     dark = (rng.rand(60, 80, 3) * 45).astype("uint8")  # dark + grain
     assert image_quality(dark, _gray(dark))[0] == "low_light"
 def test_quality_motion_blur_needs_shake():
-    # Structured scene (blocks), then heavy horizontal smear
+    from person_follow import QualityMonitor
     f = np.zeros((60, 80, 3), dtype="uint8")
     f[::6, :, :] = 255; f[:, ::8, :] = 200; f[20:40, 30:55] = (0, 0, 255)
-    for _ in range(10):
-        f = ((f.astype("int16") + np.roll(f, 3, axis=1).astype("int16"))
-             // 2).astype("uint8")
-    assert image_quality(f, _gray(f), shake=40)[0] == "motion_blur"
-    assert image_quality(f, _gray(f), shake=0)[0] in (
+    # Proper box blur (smear), not ghosting
+    def boxblur(img, k=15):
+        pad = np.pad(img.astype("float32"), ((0,0),(k//2,k//2),(0,0)),
+                     mode="edge")
+        c = np.cumsum(pad, axis=1)
+        c = np.pad(c, ((0,0),(1,0),(0,0)))
+        return ((c[:, k:] - c[:, :-k]) / k).astype("uint8")
+    blurred = boxblur(f)
+    mon = QualityMonitor()
+    assert mon.update(f, _gray(f))[0] == "clear"      # set baseline
+    assert mon.update(blurred, _gray(blurred), shake=40)[0] == "motion_blur"
+    mon2 = QualityMonitor(); mon2.update(f, _gray(f))
+    assert mon2.update(blurred, _gray(blurred), shake=0)[0] in (
         "out_of_focus", "dirty_lens")
 def test_quality_clear():
     rng = np.random.RandomState(5)
