@@ -956,6 +956,7 @@ def main() -> None:
         follow_off = sensors.follow is False and not args.ignore_toggle
         if follow_off:
             cmd, speed = "S", 0
+            reason = "follow off - dashboard toggle"
         # Smoothing: a new direction must repeat once before it replaces
         # the current one, so single-frame detection jitter cannot jerk
         # the car. Stop/back always apply immediately (safety first).
