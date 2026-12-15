@@ -220,16 +220,34 @@ class Car:
                 self.trail = (self.trail + [[round(self.x), round(self.y)]])[-120:]
             if self.auto_walk:
                 tx, ty = self.walk_target
-                dx, dy = tx - self.x if False else tx - self.person_x, ty - self.person_y
+                dx, dy = tx - self.person_x, ty - self.person_y
                 d = math.hypot(dx, dy)
-                if d < 12:
+                if d < 12 or self.person_blocked(tx, ty):
                     import random
-                    self.walk_target = (random.uniform(60, ROOM_W - 60),
-                                        random.uniform(60, ROOM_H - 60))
+                    for _ in range(20):
+                        cand = (random.uniform(60, ROOM_W - 60),
+                                random.uniform(60, ROOM_H - 60))
+                        if not self.person_blocked(*cand):
+                            self.walk_target = cand
+                            break
                 else:
                     step = 38 * dt     # person walks ~38 cm/s
-                    self.person_x += dx / d * step
-                    self.person_y += dy / d * step
+                    ux, uy = dx / d, dy / d
+                    nx, ny = (self.person_x + ux * step,
+                              self.person_y + uy * step)
+                    if not self.person_blocked(nx, ny):
+                        self.person_x, self.person_y = nx, ny
+                    else:
+                        # detour: sidestep perpendicular to travel
+                        for sx, sy in ((-uy, ux), (uy, -ux)):
+                            px = self.person_x + sx * step
+                            py = self.person_y + sy * step
+                            if not self.person_blocked(px, py):
+                                self.person_x, self.person_y = px, py
+                                break
+                        else:
+                            self.walk_target = (self.person_x,
+                                                self.person_y)
 
 
 VERSION = "sim-v10-person"
