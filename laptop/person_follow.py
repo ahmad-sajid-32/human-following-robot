@@ -917,12 +917,9 @@ def main() -> None:
             writer.write(frame)
         if cmd in ("L", "R") and chosen is not None:
             speed = pd.speed(last_offset or 0.0)
-        if sensors.follow is False and not args.ignore_toggle:
+        follow_off = sensors.follow is False and not args.ignore_toggle
+        if follow_off:
             cmd, speed = "S", 0
-            cv2.putText(frame, "FOLLOW OFF (dashboard toggle)", (20, 235),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.9, (0, 0, 255), 2)
-        cv2.putText(frame, state, (w - 150, 40),
-                    cv2.FONT_HERSHEY_SIMPLEX, 1.0, (255, 255, 0), 2)
         # Smoothing: a new direction must repeat once before it replaces
         # the current one, so single-frame detection jitter cannot jerk
         # the car. Stop/back always apply immediately (safety first).
@@ -940,13 +937,8 @@ def main() -> None:
         fps_count += 1
         if now - fps_since >= 1.0:
             fps, fps_count, fps_since = fps_count / (now - fps_since), 0, now
-        if sensors.distances:
-            d = sensors.distances
-            cv2.putText(frame, f"sensors cm  F{d['F']} B{d['B']} "
-                               f"L{d['L']} R{d['R']}", (20, h - 44),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 0), 2)
-        cv2.putText(frame, f"{fps:.0f} fps", (20, h - 16),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 0), 2)
+        draw_hud(frame, state, cmd, speed, reason, sensors.distances,
+                 fps, follow_off)
 
         if now - last_cmd_time >= CMD_EVERY:
             send(cmd, speed)
