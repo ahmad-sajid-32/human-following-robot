@@ -88,7 +88,17 @@ bool cameraOk = false;
 int cameraErr = 0;              // esp_camera_init() result, shown on page
 bool psramOk = false;
 char currentCmd = 'S';
-bool followMode = false;  // dashboard Follow toggle; laptop reads /status
+bool followMode = false;
+bool snapshotsMode = false;   // dashboard phone-snapshot toggle
+// Small event ring for the dashboard log (ESP32 RAM is precious).
+static char eventLog[8][72];
+static int eventHead = 0;
+static void logEvent(const char *msg) {
+  if (eventHead > 0 && strcmp(eventLog[(eventHead - 1) % 8], msg) == 0)
+    return;  // no consecutive duplicates
+  snprintf(eventLog[eventHead % 8], 72, "%s", msg);
+  eventHead++;
+}  // dashboard Follow toggle; laptop reads /status
 int currentSpeed = 0;           // 0..255
 
 // ---------------- motors ----------------
@@ -219,14 +229,23 @@ static esp_err_t cmd_handler(httpd_req_t *req) {
 
 // Live status as JSON for the dashboard (polled every 500 ms).
 static esp_err_t status_handler(httpd_req_t *req) {
-  char body[160];
-  snprintf(body, sizeof(body),
+  char body[900];
+  int n = snprintf(body, sizeof(body),
     "{\"cam\":%s,\"camErr\":%d,\"psram\":%s,\"cmd\":\"%c\","
-    "\"follow\":%s,\"F\":%d,\"B\":%d,\"L\":%d,\"R\":%d}",
+    "\"follow\":%s,\"snapshots\":%s,\"F\":%d,\"B\":%d,\"L\":%d,\"R\":%d,"
+    "\"events\":[",
     cameraOk ? "true" : "false", cameraErr,
     psramOk ? "true" : "false", currentCmd,
     followMode ? "true" : "false",
+    snapshotsMode ? "true" : "false",
     distF, distB, distL, distR);
+  int count = eventHead < 8 ? eventHead : 8;
+  for (int i = 0; i < count; i++) {
+    const char *e = eventLog[(eventHead - 1 - i) % 8];
+    n += snprintf(body + n, sizeof(body) - n, "%s\"%s\"",
+                  i ? "," : "", e);
+  }
+  snprintf(body + n, sizeof(body) - n, "]}");
   httpd_resp_set_type(req, "application/json");
   return httpd_resp_send(req, body, HTTPD_RESP_USE_STRLEN);
 }
@@ -245,6 +264,33 @@ static esp_err_t follow_handler(httpd_req_t *req) {
            followMode ? "true" : "false");
   httpd_resp_set_type(req, "application/json");
   return httpd_resp_send(req, body, HTTPD_RESP_USE_STRLEN);
+}
+
+// GET /snapshots?on=1|0  dashboard phone-snapshot toggle.
+static esp_err_t snapshots_handler(httpd_req_t *req) {
+  char query[64] = {0};
+  if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK) {
+    char val[8] = {0};
+    if (httpd_query_key_value(query, "on", val, sizeof(val)) == ESP_OK)
+      snapshotsMode = (val[0] == '1');
+  }
+  logEvent(snapshotsMode ? "phone snapshots ON" : "phone snapshots off");
+  httpd_resp_set_type(req, "application/json");
+  return httpd_resp_send(req, "{}", HTTPD_RESP_USE_STRLEN);
+}
+
+// GET /event?m=text  laptop posts dashboard log events (phone spotted).
+static esp_err_t event_handler(httpd_req_t *req) {
+  char query[128] = {0};
+  if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK) {
+    char val[72] = {0};
+    if (httpd_query_key_value(query, "m", val, sizeof(val)) == ESP_OK) {
+      for (char *c = val; *c; c++) if (*c == '+') *c = ' ';
+      logEvent(val);
+    }
+  }
+  httpd_resp_set_type(req, "application/json");
+  return httpd_resp_send(req, "{}", HTTPD_RESP_USE_STRLEN);
 }
 
 // Dashboard: live video + hold-to-drive manual control + live sensors.
@@ -352,6 +398,12 @@ Keys: W fwd, X reverse, A/D turn, Q/E fwd arcs, Z/C reverse arcs. Release = stop
 <div class='srow'><span>Left</span><b id='sL'>--</b></div>
 <div class='srow'><span>Right</span><b id='sR'>--</b></div></div>
 </div>
+<div class='card'><h2>Phone snapshots</h2>
+<div class='switch' id='snapSwitch' style='background:#e1e5ec'></div>
+<div class='state' id='snapState' style='font-size:32px;font-weight:800;color:#8a93a3'>OFF</div>
+<p style='color:var(--muted);font-size:14px;margin-top:6px;clear:both'>Save a snapshot only when a phone (watched object) is first seen. No spam.</p></div>
+<div class='card'><h2>Event log</h2>
+<div id='eventLog' style='font-family:ui-monospace,monospace;font-size:13px;line-height:1.7;max-height:220px;overflow:auto'>no events yet</div></div>
 <div class='card status'><h2>Status</h2>
 <div class='main' id='statusMain'>Manual control</div>
 <p id='statusSub'>cmd S - sensors guarding</p></div>
@@ -360,7 +412,7 @@ Keys: W fwd, X reverse, A/D turn, Q/E fwd arcs, Z/C reverse arcs. Release = stop
 window.onerror=function(m,u,l){
 fetch('/sim/clientlog?m='+encodeURIComponent('DASH JS ERROR '+l+': '+m))
 .catch(function(){});};
-var timer=null,followOn=false;
+var timer=null,followOn=false,snapOn=false;
 var camEl=document.getElementById('cam');
 var rawStream='http://'+location.hostname+':'+(location.port=='8080'?'8080':'81')+'/stream';
 var annStream='http://127.0.0.1:8090/annotated';
@@ -402,6 +454,13 @@ document.getElementById('followSwitch').onclick=function(){
 var on=!followOn;setFollow(on);
 fetch('/follow?on='+(on?1:0)).catch(function(){
 fetch('/sim/follow?on='+(on?1:0)).catch(function(){});});};
+function setSnap(on){snapOn=on;
+document.getElementById('snapSwitch').className='switch'+(on?' on':'');
+document.getElementById('snapState').textContent=on?'ON':'OFF';
+document.getElementById('snapState').style.color=on?'var(--ok)':'#8a93a3';}
+document.getElementById('snapSwitch').onclick=function(){
+var on=!snapOn;setSnap(on);
+fetch('/snapshots?on='+(on?1:0)).catch(function(){});};
 function fmt(v){return v>=999?'--':v;}
 setInterval(function(){
 fetch('/status').then(function(r){return r.json();}).then(function(j){
@@ -421,6 +480,9 @@ j.cam?'Camera OK':'Camera error';
 document.getElementById('statusSub').textContent=
 'cmd '+j.cmd+' - sensors guarding';
 if(typeof j.follow!=='undefined'&&j.follow!==followOn)setFollow(j.follow);
+if(typeof j.snapshots!=='undefined'&&j.snapshots!==snapOn)setSnap(j.snapshots);
+if(j.events)document.getElementById('eventLog').innerHTML=
+j.events.map(function(e){return '<div>'+e+'</div>';}).join('')||'no events yet';
 }).catch(function(){
 document.getElementById('conn').textContent='no link';});
 },500);
@@ -444,10 +506,14 @@ void startServer() {
   httpd_uri_t cmd = {"/cmd", HTTP_GET, cmd_handler, NULL};
   httpd_uri_t status = {"/status", HTTP_GET, status_handler, NULL};
   httpd_uri_t follow = {"/follow", HTTP_GET, follow_handler, NULL};
+  httpd_uri_t snaps = {"/snapshots", HTTP_GET, snapshots_handler, NULL};
+  httpd_uri_t event = {"/event", HTTP_GET, event_handler, NULL};
   httpd_register_uri_handler(server, &root);
   httpd_register_uri_handler(server, &cmd);
   httpd_register_uri_handler(server, &status);
   httpd_register_uri_handler(server, &follow);
+  httpd_register_uri_handler(server, &snaps);
+  httpd_register_uri_handler(server, &event);
 
   // Server 2 (port 81): video stream only. Its handler loops forever,
   // so it gets its own server task and can never block drive commands.
