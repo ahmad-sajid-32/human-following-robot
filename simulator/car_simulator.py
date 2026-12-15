@@ -149,16 +149,16 @@ class Car:
             diff -= 2 * math.pi
         while diff < -math.pi:
             diff += 2 * math.pi
-        if dist < 38:
-            # too close: reverse away, arcing toward the person's
-            # side (Q/E) to keep facing them, like the laptop script
-            if diff < -0.18:
-                return "Q", 185
-            if diff > 0.18:
-                return "E", 185
-            return "B", 185
         if dist < 55:
-            return "S", 0
+            # Near zone: never stop-then-turn. Off-centre -> reverse
+            # arc to fix position while backing to distance. Nose
+            # rotation in reverse is opposite the travel arc:
+            # person-left (diff<0) needs E, person-right needs Q.
+            if diff < -0.18:
+                return "E", 185
+            if diff > 0.18:
+                return "Q", 185
+            return ("B", 185) if dist < 38 else ("S", 0)
         speed = 255 if dist > 160 else 185
         if abs(diff) > 0.65:
             return ("L" if diff < 0 else "R"), 215
@@ -265,7 +265,7 @@ class Car:
                                                 self.person_y)
 
 
-VERSION = "v15"
+VERSION = "v16"
 CAR = Car()
 USE_WEBCAM = False
 
@@ -405,7 +405,7 @@ button.on{background:var(--accent);color:var(--on-accent);
 a{color:var(--info)}
 </style></head><body>
 <header><div><h1>Human Following Robot — Simulator</h1>
-<div class='sub'>ESP32-CAM · L298N · 4× HC-SR04 · laptop YOLO brain · v15 ·
+<div class='sub'>ESP32-CAM · L298N · 4× HC-SR04 · laptop YOLO brain · v16 ·
 <a href='/dashboard' target='_blank'>car dashboard</a></div></div>
 <div class='pill wait' id='statePill'>● WAIT</div></header>
 <div class='grid'>

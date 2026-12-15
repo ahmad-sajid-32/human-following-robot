@@ -180,11 +180,19 @@ def test_quality_clear():
     f = (rng.rand(60, 80, 3) * 255).astype("uint8")
     assert image_quality(f, _gray(f))[0] == "clear"
 
+def test_too_close_left_reverses_nose_left():
+    # person left + too close: E swings the rear right so the nose
+    # rotates left, keeping the person centred (simulator-verified)
+    assert decide(0.30, 0.9)[0] == "E"
+def test_too_close_right_reverses_nose_right():
+    assert decide(0.70, 0.9)[0] == "Q"
+
 if __name__ == "__main__":
     for fn in [v for k, v in sorted(globals().items()) if k.startswith("test_")]:
         fn(); print("PASS", fn.__name__)
 
-def test_too_close_left_reverses_arc_left():
-    assert decide(0.30, 0.9)[0] == "Q"
-def test_too_close_right_reverses_arc_right():
-    assert decide(0.70, 0.9)[0] == "E"
+
+def test_near_offcentre_reverses_arc_not_stop():
+    from person_follow import decide_explain
+    assert decide_explain(0.30, 0.65, 45, None)[0] == "E"
+    assert decide_explain(0.70, 0.65, 45, None)[0] == "Q"

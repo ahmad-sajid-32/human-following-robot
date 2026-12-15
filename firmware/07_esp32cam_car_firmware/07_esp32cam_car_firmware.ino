@@ -124,6 +124,7 @@ void applyDrive() {
       case 'B': chanA = -s; chanB = -s; break;
       case 'L': case 'G': chanA = -s; chanB = s;  break;  // strafe left
       case 'R': case 'H': chanA = s;  chanB = -s; break;  // strafe right
+      case 'Q': case 'E': chanA = -s; chanB = -s; break;  // reverse (no arc in this pairing)
       default:  chanA = 0;  chanB = 0;  break;
     }
   } else {  // PAIRING_LEFT_RIGHT: A = left side, B = right side (tank)

@@ -102,21 +102,31 @@ def decide_explain(cx: float, height_frac: float,
                 return "H", SPEED_SLOW, "obstacle ahead, arcing right"
             return "S", 0, "obstacle ahead, both sides tight"
     # Too close: back away. If the person is off-centre, reverse in
-    # an arc toward their side (Q = reverse-left, E = reverse-right)
-    # so the car keeps facing them instead of backing straight and
-    # losing alignment.
+    # an arc that rotates the nose TOWARD them: the rear swings the
+    # opposite way, so person-left needs E (rear-right) and
+    # person-right needs Q (rear-left). Verified in the simulator:
+    # person 30 deg left, E brings the offset to ~2 deg in 1 s,
+    # Q rotates the heading away from them.
     if have_dist and dist_cm < DIST_TOO_CLOSE:
         if offset < -CENTRE_ZONE:
-            return "Q", SPEED_SLOW, "too close, reversing arc-left"
+            return "E", SPEED_SLOW, "too close, reversing, nose left"
         if offset > CENTRE_ZONE:
-            return "E", SPEED_SLOW, "too close, reversing arc-right"
+            return "Q", SPEED_SLOW, "too close, reversing, nose right"
         return "B", SPEED_SLOW, "person too close (sensor)"
     if not have_dist and height_frac > CLOSE_FRAC:
         if offset < -CENTRE_ZONE:
-            return "Q", SPEED_SLOW, "too close, reversing arc-left"
+            return "E", SPEED_SLOW, "too close, reversing, nose left"
         if offset > CENTRE_ZONE:
-            return "E", SPEED_SLOW, "too close, reversing arc-right"
+            return "Q", SPEED_SLOW, "too close, reversing, nose right"
         return "B", SPEED_SLOW, "person too close (camera)"
+    at_distance = (dist_cm <= DIST_STOP) if have_dist \
+        else (height_frac > STOP_FRAC)
+    if at_distance and abs(offset) > CENTRE_ZONE:
+        # Near + off-centre: reverse arc to fix position instead of
+        # stopping, turning in place, or arcing forward into them.
+        if offset < 0:
+            return "E", SPEED_SLOW, "near, reverse arc, nose left"
+        return "Q", SPEED_SLOW, "near, reverse arc, nose right"
     if abs(offset) > TURN_ZONE:
         # Proportional: the closer the person is to the centre zone,
         # the slower the turn, so the car does not overshoot and sweep
@@ -125,8 +135,6 @@ def decide_explain(cx: float, height_frac: float,
         speed = int(SPEED_TURN_SLOW + frac * (SPEED_TURN - SPEED_TURN_SLOW))
         side = "L" if offset < 0 else "R"
         return side, speed, f"person at {'left' if offset < 0 else 'right'} edge"
-    at_distance = (dist_cm <= DIST_STOP) if have_dist \
-        else (height_frac > STOP_FRAC)
     if at_distance and abs(offset) <= CENTRE_ZONE:
         return "S", 0, "at following distance"
     far = (dist_cm > DIST_FAST) if have_dist else (height_frac < FAR_FRAC)
