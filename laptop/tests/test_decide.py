@@ -130,6 +130,25 @@ def test_pothole_centre_picks_freer_side():
                             sensors={"L":250,"R":60})
     assert a == "arc-left"
 
+
+from person_follow import fog_index, classify_visibility
+
+def test_fog_vs_blur_distinguished():
+    rng = np.random.RandomState(2)
+    clear = (rng.rand(60, 80, 3) * 255).astype("uint8")
+    # Fog: add white veil -> raise blacks, wash saturation
+    foggy = (clear.astype("float32") * 0.35 + 165).astype("uint8")
+    # Blur: average neighbours (saturation/blacks largely preserved)
+    blurry = clear.copy()
+    for _ in range(6):
+        blurry = ((blurry.astype("int16") +
+                   np.roll(blurry, 1, axis=1).astype("int16")) // 2
+                  ).astype("uint8")
+    assert fog_index(foggy) > fog_index(blurry)
+    gray = lambda f: f.mean(axis=2).astype("uint8")
+    assert classify_visibility(foggy, gray(foggy)) == "fog"
+    assert classify_visibility(blurry, gray(blurry)) in ("blur", "clear")
+
 if __name__ == "__main__":
     for fn in [v for k, v in sorted(globals().items()) if k.startswith("test_")]:
         fn(); print("PASS", fn.__name__)

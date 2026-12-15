@@ -149,8 +149,36 @@ def visibility_score(gray) -> float:
     return float((dx * dx).mean() + (dy * dy).mean())
 
 
-FOG_THRESHOLD = 120.0   # below this: poor visibility, cap speed
+FOG_THRESHOLD = 120.0   # legacy blur threshold (see fog_index)
 FOG_SPEED_CAP = 170
+
+
+def fog_index(frame_bgr) -> float:
+    """Fog-specific score, 0..1. Blur alone is NOT fog: motion blur,
+    dirty lens and defocus also destroy gradients. Fog uniquely
+    (a) raises the dark channel -- darkest colour channel per pixel
+    gets bright because scattered light adds a white veil (He et al.
+    dark-channel prior), and (b) washes out colour saturation.
+    Plain blur preserves both, so it scores low here."""
+    import numpy as np
+    f = frame_bgr.astype("float32") / 255.0
+    dark_channel = f.min(axis=2).mean()          # veil brightness
+    mx, mn = f.max(axis=2), f.min(axis=2)
+    saturation = ((mx - mn) / (mx + 1e-6)).mean()
+    return float(dark_channel * (1.0 - saturation))
+
+
+FOG_INDEX_THRESHOLD = 0.32   # calibrate on your own footage
+
+
+def classify_visibility(frame_bgr, gray) -> str:
+    """'fog' | 'blur' | 'clear'. Only fog caps speed; blur is a
+    lens/motion warning, not a weather reaction."""
+    if fog_index(frame_bgr) > FOG_INDEX_THRESHOLD:
+        return "fog"
+    if visibility_score(gray) < FOG_THRESHOLD:
+        return "blur"
+    return "clear"
 
 
 def shake_score(prev_gray, gray) -> float:
@@ -557,11 +585,17 @@ def main() -> None:
         vis = visibility_score(gray)
         shake = shake_score(prev_gray, gray)
         prev_gray = gray
-        if vis < FOG_THRESHOLD:
+        vis_state = classify_visibility(frame, gray)
+        if vis_state == "fog":
             speed = min(speed, FOG_SPEED_CAP)
-            cv2.putText(frame, f"LOW VISIBILITY (fog?) {vis:.0f}",
+            cv2.putText(frame, f"FOG {fog_index(frame):.2f} - slowing, "
+                               f"trusting sensors",
                         (20, 145), cv2.FONT_HERSHEY_SIMPLEX, 0.8,
                         (0, 165, 255), 2)
+        elif vis_state == "blur":
+            cv2.putText(frame, "image blur (lens/motion?)",
+                        (20, 145), cv2.FONT_HERSHEY_SIMPLEX, 0.8,
+                        (200, 200, 200), 2)
         if shake > SHAKE_THRESHOLD and cmd in ("F", "G", "H"):
             speed = min(speed, SHAKE_SPEED_CAP)
             cv2.putText(frame, f"ROUGH SURFACE? shake {shake:.0f}",
