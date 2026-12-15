@@ -89,12 +89,12 @@ def decide_explain(cx: float, height_frac: float,
     # person can be, something else is in the way: stop and steer
     # toward the freer side (left/right sensors), never reverse --
     # reversing assumes the PERSON is too close.
-    if have_dist and dist_cm < DIST_STOP:
+    if have_dist and dist_cm < 90:   # obstacle well before the person
         est_cm = 55.0 / max(height_frac, 0.05) * STOP_FRAC
         if dist_cm < 0.55 * est_cm and height_frac < 0.45:
             left = (sensors or {}).get("L", 999)
             right = (sensors or {}).get("R", 999)
-            if dist_cm < 35:   # hysteresis: reverse well clear, no oscillation
+            if dist_cm < 50:   # hysteresis: reverse well clear, no oscillation
                 # Nose against the obstacle: reverse out automatically
                 # (arc toward the freer side) instead of sitting in
                 # the safety block forever.
