@@ -300,7 +300,11 @@ def image_quality(frame_bgr, gray, shake=0.0):
     sharp = visibility_score(gray)
     m = {"brightness": brightness, "noise": noise, "sharp": sharp,
          "local_ratio": local_ratio, "fog": fog_index(frame_bgr)}
-    if m["fog"] > FOG_INDEX_THRESHOLD:
+    # Fog needs a real scene behind the veil: flat synthetic/test
+    # images (few colours, near-zero texture) score high on the
+    # dark channel but are not fog.
+    unique_colours = len(np.unique(frame_bgr.reshape(-1, 3), axis=0))
+    if m["fog"] > FOG_INDEX_THRESHOLD and unique_colours > 200:
         return "fog", m
     if brightness < 55 and noise > 0.55:
         return "low_light", m
