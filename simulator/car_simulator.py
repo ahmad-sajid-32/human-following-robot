@@ -209,7 +209,7 @@ class Car:
                     self.person_y += dy / d * step
 
 
-VERSION = "sim-v6-debug"
+VERSION = "sim-v7-es5"
 CAR = Car()
 USE_WEBCAM = False
 
@@ -349,7 +349,7 @@ button.on{background:var(--accent);color:var(--on-accent);
 a{color:var(--info)}
 </style></head><body>
 <header><div><h1>Human Following Robot — Simulator</h1>
-<div class='sub'>ESP32-CAM · L298N · 4× HC-SR04 · laptop YOLO brain · sim-v6-debug ·
+<div class='sub'>ESP32-CAM · L298N · 4× HC-SR04 · laptop YOLO brain · sim-v7-es5 ·
 <a href='/dashboard' target='_blank'>car dashboard</a></div></div>
 <div class='pill wait' id='statePill'>● WAIT</div></header>
 <div class='grid'>
@@ -379,96 +379,113 @@ a{color:var(--info)}
 <div class='card'><h2>Event log</h2><div class='log' id='events'></div></div>
 </div></div>
 <script>
-const cv=document.getElementById('c'),ctx=cv.getContext('2d');let drag=false,timer=null;
-let st={x:150,y:225,heading:0,cmd:'S',speed:0,chanA:0,chanB:0,blocked:false,
+window.onerror=function(msg,url,line){
+  var el=document.getElementById('events');
+  if(el)el.textContent='JS ERROR line '+line+': '+msg;
+  var p=document.getElementById('statePill');
+  if(p){p.textContent='ERROR';p.className='pill lost';}};
+</script>
+<script>
+var cv=document.getElementById('c'),ctx=cv.getContext('2d');
+var drag=false,timer=null,localLog=[];
+var st={x:150,y:225,heading:0,cmd:'S',speed:0,chanA:0,chanB:0,blocked:false,
 pairing:'FRONT_REAR',person:[380,225],obstacles:[[430,60,90,60],[80,320,80,80]],
-events:['waiting for simulator state...'],trail:[],autoWalk:false,follow:false,
-F:999,B:999,L:999,R:999};
-window.onerror=function(msg,src,line){
-const el=document.getElementById('events');
-if(el)el.textContent='JS ERROR line '+line+': '+msg;
-const p=document.getElementById('statePill');
-if(p){p.textContent='● ERROR';p.className='pill lost';}};
-if(!ctx.roundRect){CanvasRenderingContext2D.prototype.roundRect=
-function(x,y,w,h){this.rect(x,y,w,h);return this;};}
-document.querySelectorAll('button[data-p]').forEach(b=>b.onclick=()=>
-fetch('/sim/pairing?p='+b.dataset.p));
-function pos(e){const r=cv.getBoundingClientRect();
-return[(e.clientX-r.left)*600/r.width,(e.clientY-r.top)*450/r.height];}
-cv.onpointerdown=e=>{const[x,y]=pos(e);
-if(st&&Math.hypot(x-st.person[0],y-st.person[1])<34)drag=true;};
-cv.onpointermove=e=>{if(!drag)return;const[x,y]=pos(e);
-fetch('/sim/person?x='+x+'&y='+y);};
-addEventListener('pointerup',()=>drag=false);
-function send(c){debugLog('press '+c+' -> /cmd');
-fetch('/cmd?d='+c+'&s='+(c=='S'?0:210))
-.then(r=>r.json()).then(j=>debugLog('  server cmd='+j.cmd))
-.catch(e=>debugLog('  FETCH FAILED '+e));}
-const localLog=[];
-function debugLog(m){localLog.unshift(m);localLog.splice(4);
-console.log('[sim]',m);}
-document.querySelectorAll('button[data-cmd]').forEach(b=>{const c=b.dataset.cmd;
-b.addEventListener('pointerdown',e=>{e.preventDefault();send(c);
-timer=setInterval(()=>send(c),200);});
-const rel=()=>{if(timer){clearInterval(timer);timer=null;send('S');}};
-b.addEventListener('pointerup',rel);b.addEventListener('pointerleave',rel);});
-document.getElementById('followBtn').onclick=()=>{debugLog('press FOLLOW');
-fetch('/sim/follow?on='+(st&&st.follow?0:1));};
-document.getElementById('walk').onclick=()=>
-fetch('/sim/autowalk?on='+(st&&st.autoWalk?0:1));
-document.getElementById('reset').onclick=()=>fetch('/sim/reset');
-setInterval(()=>fetch('/sim/state').then(r=>r.json()).then(j=>{st=j;draw();})
-.catch(e=>{document.getElementById('statePill').textContent='● NO LINK';}),100);
+events:['script alive, waiting for state...'],trail:[],autoWalk:false,
+follow:false,F:999,B:999,L:999,R:999};
+function debugLog(m){localLog.unshift(m);localLog.splice(4);}
+function send(c){debugLog('press '+c);
+  fetch('/cmd?d='+c+'&s='+(c=='S'?0:210)).then(function(r){return r.json();})
+  .then(function(j){debugLog('server cmd='+j.cmd);})
+  .catch(function(e){debugLog('FETCH FAILED '+e);});}
+function pos(e){var r=cv.getBoundingClientRect();
+  return [(e.clientX-r.left)*600/r.width,(e.clientY-r.top)*450/r.height];}
+cv.onpointerdown=function(e){var p=pos(e);
+  if(Math.hypot(p[0]-st.person[0],p[1]-st.person[1])<34)drag=true;};
+cv.onpointermove=function(e){if(!drag)return;var p=pos(e);
+  fetch('/sim/person?x='+p[0]+'&y='+p[1]);};
+window.addEventListener('pointerup',function(){drag=false;});
+var padBtns=document.querySelectorAll('button[data-cmd]');
+for(var i=0;i<padBtns.length;i++){(function(b){
+  var c=b.getAttribute('data-cmd');
+  b.addEventListener('pointerdown',function(e){e.preventDefault();send(c);
+    timer=setInterval(function(){send(c);},200);});
+  function rel(){if(timer){clearInterval(timer);timer=null;send('S');}}
+  b.addEventListener('pointerup',rel);
+  b.addEventListener('pointerleave',rel);})(padBtns[i]);}
+var pairBtns=document.querySelectorAll('button[data-p]');
+for(var i=0;i<pairBtns.length;i++){(function(b){
+  b.onclick=function(){fetch('/sim/pairing?p='+b.getAttribute('data-p'));};
+  })(pairBtns[i]);}
+document.getElementById('followBtn').onclick=function(){
+  debugLog('press FOLLOW');
+  fetch('/sim/follow?on='+(st.follow?0:1));};
+document.getElementById('walk').onclick=function(){
+  fetch('/sim/autowalk?on='+(st.autoWalk?0:1));};
+document.getElementById('reset').onclick=function(){fetch('/sim/reset');};
 function fmt(v){return v>=999?'--':v;}
-function sensor(id,v){const el=document.getElementById(id);el.textContent=fmt(v);
-el.className=v<15?'danger':(v<40?'warn':'');}
-function draw(){ctx.clearRect(0,0,600,450);
-ctx.strokeStyle='#1d4e89';ctx.lineWidth=1;
-for(let x=0;x<=600;x+=50){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,450);ctx.stroke();}
-for(let y=0;y<=450;y+=50){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(600,y);ctx.stroke();}
-ctx.fillStyle='#15508f';st.obstacles.forEach(o=>{
-ctx.beginPath();ctx.roundRect(o[0],o[1],o[2],o[3],8);ctx.fill();});
-ctx.strokeStyle='#ffd166';ctx.lineWidth=3;ctx.setLineDash([6,6]);ctx.beginPath();
-st.trail.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));ctx.stroke();
-ctx.setLineDash([]);
-[[0,st.F],[Math.PI,st.B],[-Math.PI/2,st.L],[Math.PI/2,st.R]].forEach(([off,d])=>{
-ctx.strokeStyle='#7fd4ff';ctx.lineWidth=2;ctx.setLineDash([4,4]);ctx.beginPath();
-ctx.moveTo(st.x,st.y);
-ctx.lineTo(st.x+Math.cos(st.heading+off)*Math.min(d,220),
-st.y+Math.sin(st.heading+off)*Math.min(d,220));ctx.stroke();ctx.setLineDash([]);});
-ctx.save();ctx.translate(st.x,st.y);ctx.rotate(st.heading);
-ctx.fillStyle=st.blocked?'#ff7b72':'#eaf4ff';
-ctx.beginPath();ctx.roundRect(-34,-20,68,40,10);ctx.fill();
-ctx.fillStyle='#15508f';ctx.beginPath();ctx.roundRect(-20,-13,34,26,6);ctx.fill();
-ctx.fillStyle='#0a2a52';
-[[-24,-22],[24,-22],[-24,22],[24,22]].forEach(([x,y])=>{
-ctx.beginPath();ctx.arc(x,y,8,0,7);ctx.fill();});
-ctx.restore();
-ctx.strokeStyle='#ffd166';ctx.lineWidth=2;ctx.setLineDash([4,4]);
-ctx.beginPath();ctx.arc(st.person[0],st.person[1],26,0,7);ctx.stroke();ctx.setLineDash([]);
-ctx.fillStyle='#ffd166';ctx.beginPath();
-ctx.arc(st.person[0],st.person[1],16,0,7);ctx.fill();
-const dist=Math.round(Math.hypot(st.person[0]-st.x,st.person[1]-st.y));
-ctx.fillStyle='#eaf4ff';ctx.font='14px Consolas';ctx.textAlign='center';
-ctx.fillText('person · '+dist+' cm',st.person[0],st.person[1]-36);
-sensor('sF',st.F);sensor('sB',st.B);sensor('sL',st.L);sensor('sR',st.R);
-document.getElementById('driveTitle').textContent=
-'Drive · cmd '+st.cmd+' · channels A '+st.chanA+' · B '+st.chanB+
-(st.blocked?' · SAFETY BLOCK':'');
-const pill=document.getElementById('statePill');
-pill.textContent=st.follow?'● FOLLOW':(st.cmd!='S'?'● MANUAL':'● WAIT');
-pill.className='pill'+(st.follow?'':(st.cmd!='S'?' lost':' wait'));
-const fb=document.getElementById('followBtn');
-fb.textContent=st.follow?'■ Stop following':'▶ Follow person';
-fb.className=st.follow?'on':'';
-document.querySelectorAll('button[data-p]').forEach(b=>
-b.className=b.dataset.p==st.pairing?'on':'');
-document.getElementById('events').textContent=
-localLog.concat(st.events).join('\n');
-const w=document.getElementById('walk');
-w.textContent='Person auto-walk: '+(st.autoWalk?'on':'off');
-w.className=st.autoWalk?'on':'';}
+function sensor(id,v){var el=document.getElementById(id);
+  el.textContent=fmt(v);
+  el.className=v<15?'danger':(v<40?'warn':'');}
+function draw(){
+  ctx.clearRect(0,0,600,450);
+  ctx.strokeStyle='#1d4e89';ctx.lineWidth=1;var x,y,i;
+  for(x=0;x<=600;x+=50){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,450);ctx.stroke();}
+  for(y=0;y<=450;y+=50){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(600,y);ctx.stroke();}
+  ctx.fillStyle='#15508f';
+  for(i=0;i<st.obstacles.length;i++){var o=st.obstacles[i];
+    ctx.fillRect(o[0],o[1],o[2],o[3]);}
+  ctx.strokeStyle='#ffd166';ctx.lineWidth=3;ctx.beginPath();
+  for(i=0;i<st.trail.length;i++){var p=st.trail[i];
+    if(i)ctx.lineTo(p[0],p[1]);else ctx.moveTo(p[0],p[1]);}
+  ctx.stroke();
+  var rays=[[0,st.F],[Math.PI,st.B],[-Math.PI/2,st.L],[Math.PI/2,st.R]];
+  ctx.strokeStyle='#7fd4ff';ctx.lineWidth=2;
+  for(i=0;i<rays.length;i++){var off=rays[i][0],d=Math.min(rays[i][1],220);
+    ctx.beginPath();ctx.moveTo(st.x,st.y);
+    ctx.lineTo(st.x+Math.cos(st.heading+off)*d,
+               st.y+Math.sin(st.heading+off)*d);ctx.stroke();}
+  ctx.save();ctx.translate(st.x,st.y);ctx.rotate(st.heading);
+  ctx.fillStyle=st.blocked?'#ff7b72':'#eaf4ff';
+  ctx.fillRect(-34,-20,68,40);
+  ctx.fillStyle='#15508f';ctx.fillRect(-20,-13,34,26);
+  ctx.fillStyle='#0a2a52';
+  var wheels=[[-24,-22],[24,-22],[-24,22],[24,22]];
+  for(i=0;i<wheels.length;i++){ctx.beginPath();
+    ctx.arc(wheels[i][0],wheels[i][1],8,0,7);ctx.fill();}
+  ctx.restore();
+  ctx.strokeStyle='#ffd166';ctx.lineWidth=2;ctx.beginPath();
+  ctx.arc(st.person[0],st.person[1],26,0,7);ctx.stroke();
+  ctx.fillStyle='#ffd166';ctx.beginPath();
+  ctx.arc(st.person[0],st.person[1],16,0,7);ctx.fill();
+  var dist=Math.round(Math.hypot(st.person[0]-st.x,st.person[1]-st.y));
+  ctx.fillStyle='#eaf4ff';ctx.font='14px Consolas';ctx.textAlign='center';
+  ctx.fillText('person '+dist+' cm',st.person[0],st.person[1]-36);
+  sensor('sF',st.F);sensor('sB',st.B);sensor('sL',st.L);sensor('sR',st.R);
+  document.getElementById('driveTitle').textContent=
+    'Drive cmd '+st.cmd+' channels A '+st.chanA+' B '+st.chanB+
+    (st.blocked?' SAFETY BLOCK':'');
+  var pill=document.getElementById('statePill');
+  pill.textContent=st.follow?'FOLLOW':(st.cmd!='S'?'MANUAL':'WAIT');
+  pill.className='pill'+(st.follow?'':(st.cmd!='S'?' lost':' wait'));
+  var fb=document.getElementById('followBtn');
+  fb.textContent=st.follow?'Stop following':'Follow person';
+  fb.className=st.follow?'on':'';
+  for(var j=0;j<pairBtns.length;j++)
+    pairBtns[j].className=
+      pairBtns[j].getAttribute('data-p')==st.pairing?'on':'';
+  document.getElementById('events').textContent=
+    localLog.concat(st.events).join('\n');
+  var w=document.getElementById('walk');
+  w.textContent='Person auto-walk: '+(st.autoWalk?'on':'off');
+  w.className=st.autoWalk?'on':'';
+}
 draw();
+setInterval(function(){
+  fetch('/sim/state').then(function(r){return r.json();})
+  .then(function(j){st=j;draw();})
+  .catch(function(e){
+    document.getElementById('statePill').textContent='NO LINK';});
+},100);
 </script></body></html>"""
 
 DASHBOARD_PAGE = SIM_PAGE  # replaced below from firmware-style template
