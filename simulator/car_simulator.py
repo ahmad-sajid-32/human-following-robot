@@ -56,6 +56,10 @@ class Car:
         self.last_cmd = time.time()
         self.pairing = "LEFT_RIGHT"   # default mode (Ahmad, 15 Dec 2026)
         self.person_x, self.person_y = 380.0, 225.0
+        self.person2_x, self.person2_y = 480.0, 340.0
+        self.two_person = False
+        self.locked = 1          # which person follow mode tracks
+        self.walk2_target = (120.0, 110.0)
         self.blocked = False
         self.chan_a = self.chan_b = 0
         self.auto_walk = False
@@ -142,7 +146,10 @@ class Car:
         script (turn at edge, arc when off-centre, stop at following
         distance), computed from true person position. Pairing still
         limits physics: FRONT_REAR cannot turn, DIAGONAL strafes."""
-        dx, dy = self.person_x - self.x, self.person_y - self.y
+        tx, ty = ((self.person2_x, self.person2_y)
+                  if self.two_person and self.locked == 2
+                  else (self.person_x, self.person_y))
+        dx, dy = tx - self.x, ty - self.y
         dist = math.hypot(dx, dy)
         diff = math.atan2(dy, dx) - self.heading
         while diff > math.pi:
@@ -182,8 +189,24 @@ class Car:
             return True
         return False
 
+    def person2_blocked(self, x, y):
+        if self.person_blocked(x, y):
+            return True
+        return math.hypot(x - self.person_x, y - self.person_y) < 36
+
+    def move_person2(self, x, y):
+        if not self.person2_blocked(x, y):
+            self.person2_x, self.person2_y = x, y
+        elif not self.person2_blocked(x, self.person2_y):
+            self.person2_x = x
+        elif not self.person2_blocked(self.person2_x, y):
+            self.person2_y = y
+
     def move_person(self, x, y):
         """Move with sliding: try full move, then x-only, then y-only."""
+        if self.two_person and math.hypot(
+                x - self.person2_x, y - self.person2_y) < 36:
+            return
         if not self.person_blocked(x, y):
             self.person_x, self.person_y = x, y
         elif not self.person_blocked(x, self.person_y):
@@ -263,9 +286,25 @@ class Car:
                         else:
                             self.walk_target = (self.person_x,
                                                 self.person_y)
+            if self.auto_walk and self.two_person:
+                tx, ty = self.walk2_target
+                dx, dy = tx - self.person2_x, ty - self.person2_y
+                d = math.hypot(dx, dy)
+                if d < 12 or self.person2_blocked(tx, ty):
+                    import random
+                    for _ in range(20):
+                        cand = (random.uniform(60, ROOM_W - 60),
+                                random.uniform(60, ROOM_H - 60))
+                        if not self.person2_blocked(*cand):
+                            self.walk2_target = cand
+                            break
+                else:
+                    step = 34 * dt
+                    self.move_person2(self.person2_x + dx / d * step,
+                                      self.person2_y + dy / d * step)
 
 
-VERSION = "v16"
+VERSION = "v17"
 CAR = Car()
 USE_WEBCAM = False
 
@@ -405,7 +444,7 @@ button.on{background:var(--accent);color:var(--on-accent);
 a{color:var(--info)}
 </style></head><body>
 <header><div><h1>Human Following Robot — Simulator</h1>
-<div class='sub'>ESP32-CAM · L298N · 4× HC-SR04 · laptop YOLO brain · v16 ·
+<div class='sub'>ESP32-CAM · L298N · 4× HC-SR04 · laptop YOLO brain · v17 ·
 <a href='/dashboard' target='_blank'>car dashboard</a></div></div>
 <div class='pill wait' id='statePill'>● WAIT</div></header>
 <div class='grid'>
@@ -414,7 +453,8 @@ a{color:var(--info)}
 <div class='row'>
 <button id='followBtn'>▶ Follow person</button>
 <button id='walk'>Person auto-walk: off</button>
-<button id='reset'>↺ Reset car</button></div>
+<button id='reset'>↺ Reset car</button>
+<button id='twoBtn'>2-person mode: off</button></div>
 <div class='row'>
 <button data-p='LEFT_RIGHT'>Left/Right (turn)</button>
 <!-- Other pairing modes held until the real car's behaviour is seen.
@@ -451,10 +491,11 @@ window.onerror=function(msg,url,line){
 </script>
 <script>
 var cv=document.getElementById('c'),ctx=cv.getContext('2d');
-var drag=false,timer=null,localLog=[];
+var drag=false,drag2=false,timer=null,localLog=[];
 var st={x:150,y:225,heading:0,cmd:'S',speed:0,chanA:0,chanB:0,blocked:false,
 pairing:'LEFT_RIGHT',person:[380,225],obstacles:[[430,60,90,60],[80,320,80,80]],
 events:['script alive, waiting for state...'],trail:[],autoWalk:false,
+person2:[480,340],twoPerson:false,locked:1,
 follow:false,F:999,B:999,L:999,R:999};
 function debugLog(m){localLog.unshift(m);localLog.splice(4);
   fetch('/sim/clientlog?m='+encodeURIComponent(m));}
@@ -465,10 +506,13 @@ function send(c){debugLog('press '+c);
 function pos(e){var r=cv.getBoundingClientRect();
   return [(e.clientX-r.left)*600/r.width,(e.clientY-r.top)*450/r.height];}
 cv.onpointerdown=function(e){var p=pos(e);
-  if(Math.hypot(p[0]-st.person[0],p[1]-st.person[1])<34)drag=true;};
-cv.onpointermove=function(e){if(!drag)return;var p=pos(e);
-  fetch('/sim/person?x='+p[0]+'&y='+p[1]);};
-window.addEventListener('pointerup',function(){drag=false;});
+  if(Math.hypot(p[0]-st.person[0],p[1]-st.person[1])<34)drag=true;
+  else if(st.twoPerson&&
+    Math.hypot(p[0]-st.person2[0],p[1]-st.person2[1])<34)drag2=true;};
+cv.onpointermove=function(e){var p=pos(e);
+  if(drag)fetch('/sim/person?x='+p[0]+'&y='+p[1]);
+  else if(drag2)fetch('/sim/person2?x='+p[0]+'&y='+p[1]);};
+window.addEventListener('pointerup',function(){drag=false;drag2=false;});
 var padBtns=document.querySelectorAll('button[data-cmd]');
 for(var i=0;i<padBtns.length;i++){(function(b){
   var c=b.getAttribute('data-cmd');
@@ -487,6 +531,8 @@ document.getElementById('followBtn').onclick=function(){
 document.getElementById('walk').onclick=function(){
   fetch('/sim/autowalk?on='+(st.autoWalk?0:1));};
 document.getElementById('reset').onclick=function(){fetch('/sim/reset');};
+document.getElementById('twoBtn').onclick=function(){
+  fetch('/sim/twoperson?on='+(st.twoPerson?0:1));};
 function fmt(v){return v>=999?'--':v;}
 function sensor(id,v){var el=document.getElementById(id);
   el.textContent=fmt(v);
@@ -527,9 +573,21 @@ function draw(){
   ctx.arc(st.person[0],st.person[1],26,0,7);ctx.stroke();
   ctx.fillStyle='#ffd166';ctx.beginPath();
   ctx.arc(st.person[0],st.person[1],16,0,7);ctx.fill();
+  if(st.twoPerson){
+    ctx.strokeStyle='#22d3ee';ctx.lineWidth=2;ctx.beginPath();
+    ctx.arc(st.person2[0],st.person2[1],26,0,7);ctx.stroke();
+    ctx.fillStyle='#22d3ee';ctx.beginPath();
+    ctx.arc(st.person2[0],st.person2[1],16,0,7);ctx.fill();
+    ctx.fillStyle='#a5f3fc';ctx.font='14px Consolas';ctx.textAlign='center';
+    ctx.fillText('person 2'+(st.locked==2?' (locked)':''),
+      st.person2[0],st.person2[1]-36);
+    var lp=st.locked==2?st.person2:st.person;
+    ctx.strokeStyle='#4ade80';ctx.lineWidth=3;ctx.beginPath();
+    ctx.arc(lp[0],lp[1],34,0,7);ctx.stroke();
+  }
   var dist=Math.round(Math.hypot(st.person[0]-st.x,st.person[1]-st.y));
   ctx.fillStyle='#eaf4ff';ctx.font='14px Consolas';ctx.textAlign='center';
-  ctx.fillText('person '+dist+' cm',st.person[0],st.person[1]-36);
+  ctx.fillText('person 1 '+dist+' cm'+(st.twoPerson&&st.locked==1?' (locked)':''),st.person[0],st.person[1]-36);
   sensor('sF',st.F);sensor('sB',st.B);sensor('sL',st.L);sensor('sR',st.R);
   document.getElementById('driveTitle').textContent=
     'Drive cmd '+st.cmd+' channels A '+st.chanA+' B '+st.chanB+
@@ -545,6 +603,9 @@ function draw(){
       pairBtns[j].getAttribute('data-p')==st.pairing?'on':'';
   document.getElementById('events').textContent=
     localLog.concat(st.events).join(String.fromCharCode(10));
+  var tb=document.getElementById('twoBtn');
+  tb.textContent='2-person mode: '+(st.twoPerson?'on':'off');
+  tb.className=st.twoPerson?'on':'';
   var w=document.getElementById('walk');
   w.textContent='Person auto-walk: '+(st.autoWalk?'on':'off');
   w.className=st.autoWalk?'on':'';
@@ -583,7 +644,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         u = urlparse(self.path)
-        if u.path.startswith(("/cmd", "/sim/")) and u.path not in ("/sim/state", "/sim/person"):
+        if u.path.startswith(("/cmd", "/sim/")) and u.path not in ("/sim/state", "/sim/person", "/sim/person2"):
             stamp = time.strftime("%H:%M:%S")
             CAR.actions = ([f"{stamp} {self.path}"] + CAR.actions)[:10]
             print(f"[control] {self.path}", flush=True)
@@ -625,6 +686,8 @@ class Handler(BaseHTTPRequestHandler):
                          "chanA": CAR.chan_a, "chanB": CAR.chan_b,
                          "blocked": CAR.blocked, "pairing": CAR.pairing,
                          "person": [CAR.person_x, CAR.person_y],
+                         "person2": [CAR.person2_x, CAR.person2_y],
+                         "twoPerson": CAR.two_person, "locked": CAR.locked,
                          "obstacles": OBSTACLES, "events": CAR.events, "trail": CAR.trail, "autoWalk": CAR.auto_walk,
                          "follow": CAR.follow, "actions": CAR.actions,
                          "F": f, "B": b, "L": l, "R": r}
@@ -633,6 +696,28 @@ class Handler(BaseHTTPRequestHandler):
             with CAR.lock:
                 CAR.move_person(float(q.get("x", CAR.person_x)),
                                 float(q.get("y", CAR.person_y)))
+            self.send_body("{}")
+        elif u.path == "/sim/twoperson":
+            with CAR.lock:
+                CAR.two_person = q.get("on") == "1"
+                if CAR.two_person:
+                    # initial lock = closer person, like the laptop
+                    # script locking the largest (closest) box
+                    d1 = math.hypot(CAR.person_x - CAR.x,
+                                    CAR.person_y - CAR.y)
+                    d2 = math.hypot(CAR.person2_x - CAR.x,
+                                    CAR.person2_y - CAR.y)
+                    CAR.locked = 1 if d1 <= d2 else 2
+                    CAR.log(f"2-person mode ON, locked person {CAR.locked} "
+                            f"(closer: {min(d1, d2):.0f} cm)")
+                else:
+                    CAR.locked = 1
+                    CAR.log("2-person mode off")
+            self.send_body("{}")
+        elif u.path == "/sim/person2":
+            with CAR.lock:
+                CAR.move_person2(float(q.get("x", CAR.person2_x)),
+                                 float(q.get("y", CAR.person2_y)))
             self.send_body("{}")
         elif u.path == "/sim/reset":
             with CAR.lock:
