@@ -61,7 +61,7 @@ const unsigned long CMD_TIMEOUT_MS = 600;  // no command -> stop
 // Default = the diagram (front pair / rear pair): straight-line following.
 // Change after the channel test on the status page if wiring differs.
 enum Pairing { PAIRING_LEFT_RIGHT, PAIRING_DIAGONAL, PAIRING_FRONT_REAR };
-const Pairing PAIRING = PAIRING_FRONT_REAR;
+const Pairing PAIRING = PAIRING_LEFT_RIGHT;  // default mode (Ahmad, 15 Dec 2026); verify with channel A/B test
 
 // AI-Thinker ESP32-CAM camera pins (standard, do not change)
 #define PWDN_GPIO_NUM 32
