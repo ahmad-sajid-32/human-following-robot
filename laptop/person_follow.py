@@ -713,7 +713,7 @@ def main() -> None:
             time.sleep(0.5)
             cap.release()
             cap = cv2.VideoCapture(STREAM_URL)
-    cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+            cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
             continue
 
         frame_no += 1
