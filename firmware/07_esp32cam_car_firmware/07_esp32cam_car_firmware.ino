@@ -337,7 +337,7 @@ font-weight:600;cursor:pointer;margin-right:10px;touch-action:none;user-select:n
 <button class='testbtn' data-cmd='1'>Ch A</button>
 <button class='testbtn' data-cmd='2'>Ch B</button>
 <p style='color:var(--muted);font-size:13px;margin-top:14px'>
-Hold a button or WASD/QE. Release = stop. Manual press cancels follow.</p>
+Keys: W fwd, X reverse, A/D turn, Q/E fwd arcs, Z/C reverse arcs. Release = stop. Manual press cancels follow.</p>
 </div></div></div>
 <div class='col'>
 <div class='card follow off' id='followCard'><h2>Follow mode</h2>
@@ -376,7 +376,7 @@ b.addEventListener('pointerdown',function(e){e.preventDefault();start(c);});
 b.addEventListener('pointerup',release);
 b.addEventListener('pointerleave',function(){if(timer)release();});
 })(btns[i]);}
-var keys={w:'F',a:'L',s:'B',d:'R',q:'Q',e:'E'};
+var keys={w:'F',x:'B',a:'L',d:'R',q:'G',e:'H',z:'Q',c:'E'};
 window.addEventListener('keydown',function(ev){
 var c=keys[ev.key.toLowerCase()];if(c&&!ev.repeat)start(c);});
 window.addEventListener('keyup',function(ev){

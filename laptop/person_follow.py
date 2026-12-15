@@ -403,6 +403,7 @@ class StuckMonitor:
         self.best_height = None
         self.waiting = False
         self.max_tries = max_tries
+        self._in_escape = False  # inside a reverse-out episode
 
     def update(self, cmd, reason, height_frac, dist_cm):
         if self.waiting:
@@ -412,7 +413,13 @@ class StuckMonitor:
                 self.best_height = None
             else:
                 return "S", 0, "blocked: stopped after 2 tries, waiting"
-        if "reversing out" in reason:
+        # Count escape EPISODES, not frames: update() runs every
+        # video frame, so counting calls would declare the car stuck
+        # three frames into its first reverse-out. Only the rising
+        # edge of "reversing out" is a new try (same as the
+        # simulator, which counts once per escape).
+        reversing = "reversing out" in reason
+        if reversing and not self._in_escape:
             if self.best_height is None or height_frac > self.best_height + 0.08:
                 self.best_height = height_frac
                 self.tries = 1
@@ -420,7 +427,9 @@ class StuckMonitor:
                 self.tries += 1
             if self.tries > self.max_tries:
                 self.waiting = True
+                self._in_escape = False
                 return "S", 0, "blocked: stopped after 2 tries, waiting"
+        self._in_escape = reversing
         return cmd, None, reason
 
 

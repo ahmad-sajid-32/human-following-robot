@@ -206,8 +206,15 @@ def test_blocked_nose_reverses_out():
 def test_stuck_monitor_stops_after_two_tries():
     from person_follow import StuckMonitor
     m = StuckMonitor()
-    assert m.update("B", "blocked ahead, reversing out", 0.25, 20)[0] == "B"
-    assert m.update("B", "blocked ahead, reversing out", 0.25, 20)[0] == "B"
+    # update() runs every video frame: one reverse-out episode is
+    # many calls but must count as ONE try, not one try per frame.
+    for _ in range(30):
+        assert m.update("B", "blocked ahead, reversing out", 0.25, 20)[0] == "B"
+    assert m.update("F", "following", 0.25, 20)[0] == "F"   # 1 try, not stuck
+    for _ in range(30):
+        assert m.update("B", "blocked ahead, reversing out", 0.25, 20)[0] == "B"
+    assert m.update("F", "following", 0.25, 20)[0] == "F"   # 2 tries, not stuck
+    # Third episode without the person getting closer: give up.
     assert m.update("B", "blocked ahead, reversing out", 0.25, 20)[0] == "S"
     assert m.update("F", "following", 0.25, 20)[0] == "S"   # still waiting
     assert m.update("F", "following", 0.25, 150)[0] == "F"  # clear: resume
