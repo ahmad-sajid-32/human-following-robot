@@ -59,6 +59,7 @@ class Car:
         self.person2_x, self.person2_y = 480.0, 340.0
         self.two_person = False
         self.locked = 1          # which person follow mode tracks
+        self.escaping = False    # reversing out from a blocked nose
         self.walk2_target = (120.0, 110.0)
         self.blocked = False
         self.chan_a = self.chan_b = 0
@@ -151,6 +152,20 @@ class Car:
         script (turn at edge, arc when off-centre, stop at following
         distance), computed from true person position. Pairing still
         limits physics: FRONT_REAR cannot turn, DIAGONAL strafes."""
+        dist_f, _b, dist_l, dist_r = self.distances()
+        if dist_f < 18:
+            self.escaping = True
+        if self.escaping and dist_f > 50:
+            self.escaping = False
+        if self.escaping:
+            # Nose against something (table/wall/person): reverse out
+            # automatically instead of sitting in safety block. Arc
+            # so the nose swings toward the freer side.
+            if dist_l > dist_r + 15:
+                return "E", 200
+            if dist_r > dist_l + 15:
+                return "Q", 200
+            return "B", 200
         tx, ty = ((self.person2_x, self.person2_y)
                   if self.two_person and self.locked == 2
                   else (self.person_x, self.person_y))
@@ -309,7 +324,7 @@ class Car:
                                       self.person2_y + dy / d * step)
 
 
-VERSION = "v18"
+VERSION = "v19"
 CAR = Car()
 USE_WEBCAM = False
 
@@ -463,7 +478,7 @@ button.on{background:var(--accent);color:var(--on-accent);
 a{color:var(--info)}
 </style></head><body>
 <header><div><h1>Human Following Robot — Simulator</h1>
-<div class='sub'>ESP32-CAM · L298N · 4× HC-SR04 · laptop YOLO brain · v18 ·
+<div class='sub'>ESP32-CAM · L298N · 4× HC-SR04 · laptop YOLO brain · v19 ·
 <a href='/dashboard' target='_blank'>car dashboard</a></div></div>
 <div class='pill wait' id='statePill'>● WAIT</div></header>
 <div class='grid'>

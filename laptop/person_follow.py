@@ -94,8 +94,15 @@ def decide_explain(cx: float, height_frac: float,
         if dist_cm < 0.55 * est_cm and height_frac < 0.45:
             left = (sensors or {}).get("L", 999)
             right = (sensors or {}).get("R", 999)
-            if dist_cm < FRONT_BLOCK_CM:
-                return "S", 0, "obstacle at sensor (not the person)"
+            if dist_cm < 35:   # hysteresis: reverse well clear, no oscillation
+                # Nose against the obstacle: reverse out automatically
+                # (arc toward the freer side) instead of sitting in
+                # the safety block forever.
+                if left > right + 15:
+                    return "E", SPEED_SLOW, "blocked ahead, reversing out left"
+                if right > left + 15:
+                    return "Q", SPEED_SLOW, "blocked ahead, reversing out right"
+                return "B", SPEED_SLOW, "blocked ahead, reversing out"
             if left > right + 20:
                 return "G", SPEED_SLOW, "obstacle ahead, arcing left"
             if right > left + 20:

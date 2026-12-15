@@ -196,3 +196,8 @@ def test_near_offcentre_reverses_arc_not_stop():
     from person_follow import decide_explain
     assert decide_explain(0.30, 0.65, 45, None)[0] == "E"
     assert decide_explain(0.70, 0.65, 45, None)[0] == "Q"
+
+def test_blocked_nose_reverses_out():
+    from person_follow import decide_explain
+    assert decide_explain(0.5, 0.3, 10, {"F":10,"B":200,"L":200,"R":60})[0] == "E"
+    assert decide_explain(0.5, 0.3, 10, {"F":10,"B":200,"L":50,"R":55})[0] == "B"
