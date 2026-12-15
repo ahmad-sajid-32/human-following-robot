@@ -186,7 +186,10 @@ class Car:
                 self.y += math.cos(self.heading) * side * dt * -1
             else:
                 v = (va + vb) / 2.0
-                turn = (vb - va) / 60.0 if self.pairing == "LEFT_RIGHT" else 0.0
+                # Canvas y grows downward, so heading increase = clockwise
+                # on screen. A left turn (A reverse, B forward) must
+                # DECREASE heading; (va - vb) gives that sign.
+                turn = (va - vb) / 60.0 if self.pairing == "LEFT_RIGHT" else 0.0
                 self.heading += turn * dt
                 self.x += math.cos(self.heading) * v * dt
                 self.y += math.sin(self.heading) * v * dt
@@ -209,7 +212,7 @@ class Car:
                     self.person_y += dy / d * step
 
 
-VERSION = "sim-v8-fixed"
+VERSION = "sim-v9-turnfix"
 CAR = Car()
 USE_WEBCAM = False
 
@@ -349,7 +352,7 @@ button.on{background:var(--accent);color:var(--on-accent);
 a{color:var(--info)}
 </style></head><body>
 <header><div><h1>Human Following Robot — Simulator</h1>
-<div class='sub'>ESP32-CAM · L298N · 4× HC-SR04 · laptop YOLO brain · sim-v8-fixed ·
+<div class='sub'>ESP32-CAM · L298N · 4× HC-SR04 · laptop YOLO brain · sim-v9-turnfix ·
 <a href='/dashboard' target='_blank'>car dashboard</a></div></div>
 <div class='pill wait' id='statePill'>● WAIT</div></header>
 <div class='grid'>
@@ -573,7 +576,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         u = urlparse(self.path)
-        if u.path.startswith(("/cmd", "/sim/")) and u.path != "/sim/state":
+        if u.path.startswith(("/cmd", "/sim/")) and u.path not in ("/sim/state", "/sim/person"):
             stamp = time.strftime("%H:%M:%S")
             CAR.actions = ([f"{stamp} {self.path}"] + CAR.actions)[:10]
             print(f"[control] {self.path}", flush=True)
