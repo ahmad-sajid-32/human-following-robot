@@ -674,6 +674,7 @@ def main() -> None:
     pothole_model = YOLO(args.pothole_model) if args.pothole_model else None
     frame_no = 0
     cap = cv2.VideoCapture(STREAM_URL)
+    cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
     if not cap.isOpened():
         log.error("cannot open %s", STREAM_URL)
         log.error("check: car powered on, laptop joined to 'HumanFollowingRobot' WiFi")
@@ -703,6 +704,7 @@ def main() -> None:
     if args.snapshots:
         os.makedirs("snapshots", exist_ok=True)
     fps, fps_count, fps_since = 0.0, 0, time.time()
+    frame_no = 0
 
     while True:
         ok, frame = cap.read()
@@ -711,15 +713,17 @@ def main() -> None:
             time.sleep(0.5)
             cap.release()
             cap = cv2.VideoCapture(STREAM_URL)
+    cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
             continue
 
+        frame_no += 1
         h, w = frame.shape[:2]
         detect_frame = enhance(frame) if args.enhance else frame
         # People (class 0) plus obstacle classes in one pass.
         results = model(detect_frame,
                         classes=sorted({0} | set(OBSTACLE_CLASSES)
                                        | watch_ids),
-                        conf=args.conf, verbose=False)[0]
+                        conf=args.conf, imgsz=320, verbose=False)[0]
         people, obstacles = [], []
         for box in results.boxes:
             cls = int(box.cls[0])
@@ -761,10 +765,10 @@ def main() -> None:
         # Flat-lying phones are under-represented in COCO (mostly
         # upright/in-hand), so watched objects get a second, more
         # sensitive pass on the enhanced frame at lower confidence.
-        if watch_ids and not any(
+        if watch_ids and frame_no % 4 == 0 and not any(
                 int(b.cls[0]) in watch_ids for b in results.boxes):
             wres = model(enhance(frame), classes=sorted(watch_ids),
-                         conf=0.18, verbose=False)[0]
+                         conf=0.18, imgsz=320, verbose=False)[0]
             for box in wres.boxes:
                 cls = int(box.cls[0])
                 x1, y1, x2, y2 = box.xyxy[0].tolist()
@@ -869,7 +873,9 @@ def main() -> None:
         vis = visibility_score(gray)
         shake = shake_score(prev_gray, gray)
         prev_gray = gray
-        q_state, _qm = quality.update(frame, gray, shake)
+        if frame_no % 5 == 0 or not hasattr(main, "_q_state"):
+            main._q_state, _qm = quality.update(frame, gray, shake)
+        q_state = main._q_state
         speed_cap = QUALITY_SPEED_CAPS[q_state]
         if cap is not None:
             speed = min(speed, speed_cap)
@@ -930,7 +936,8 @@ def main() -> None:
             send(cmd, speed)
             last_cmd_time = now
 
-        annotated.publish(frame)
+        if frame_no % 2 == 0:
+            annotated.publish(frame)
         cv2.imshow("Human Following Robot", frame)
         key = cv2.waitKey(1) & 0xFF
         if key == ord("q"):
