@@ -253,7 +253,7 @@ class Car:
                                                 self.person_y)
 
 
-VERSION = "sim-v12-leftright"
+VERSION = "v13"
 CAR = Car()
 USE_WEBCAM = False
 
@@ -393,7 +393,7 @@ button.on{background:var(--accent);color:var(--on-accent);
 a{color:var(--info)}
 </style></head><body>
 <header><div><h1>Human Following Robot — Simulator</h1>
-<div class='sub'>ESP32-CAM · L298N · 4× HC-SR04 · laptop YOLO brain · sim-v12-leftright ·
+<div class='sub'>ESP32-CAM · L298N · 4× HC-SR04 · laptop YOLO brain · v13 ·
 <a href='/dashboard' target='_blank'>car dashboard</a></div></div>
 <div class='pill wait' id='statePill'>● WAIT</div></header>
 <div class='grid'>
@@ -669,8 +669,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_body(json.dumps(state), "application/json")
         elif u.path == "/sim/person":
             with CAR.lock:
-                CAR.person_x = float(q.get("x", CAR.person_x))
-                CAR.person_y = float(q.get("y", CAR.person_y))
+                CAR.move_person(float(q.get("x", CAR.person_x)),
+                                float(q.get("y", CAR.person_y)))
             self.send_body("{}")
         elif u.path == "/sim/reset":
             with CAR.lock:
@@ -711,7 +711,7 @@ class Handler(BaseHTTPRequestHandler):
                             + str(len(data)).encode() + b"\r\n\r\n" + data)
                 else:
                     while True:
-                        data = make_frame()
+                        data = camera_frame()
                         self.wfile.write(
                             b"\r\n--frame\r\nContent-Type: image/png"
                             b"\r\nContent-Length: "
