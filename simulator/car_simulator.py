@@ -59,6 +59,7 @@ class Car:
         self.blocked = False
         self.chan_a = self.chan_b = 0
         self.auto_walk = False
+        self.follow = False       # built-in follow-the-person mode
         self.walk_target = (450.0, 120.0)
         self.events = []
         self.trail = []
@@ -131,8 +132,34 @@ class Car:
         return (self.ray(h), self.ray(h + math.pi),
                 self.ray(h - math.pi / 2), self.ray(h + math.pi / 2))
 
+    def follow_command(self):
+        """Built-in follow mode: same decision shape as the laptop
+        script (turn at edge, arc when off-centre, stop at following
+        distance), computed from true person position. Pairing still
+        limits physics: FRONT_REAR cannot turn, DIAGONAL strafes."""
+        dx, dy = self.person_x - self.x, self.person_y - self.y
+        dist = math.hypot(dx, dy)
+        diff = math.atan2(dy, dx) - self.heading
+        while diff > math.pi:
+            diff -= 2 * math.pi
+        while diff < -math.pi:
+            diff += 2 * math.pi
+        if dist < 55:
+            return "S", 0
+        speed = 255 if dist > 160 else 185
+        if abs(diff) > 0.65:
+            return ("L" if diff < 0 else "R"), 215
+        if diff < -0.18:
+            return "G", speed
+        if diff > 0.18:
+            return "H", speed
+        return "F", speed
+
     def step(self, dt):
         with self.lock:
+            if self.follow:
+                self.cmd, self.speed = self.follow_command()
+                self.last_cmd = time.time()
             if time.time() - self.last_cmd > CMD_TIMEOUT and self.cmd != "S":
                 self.cmd, self.speed = "S", 0     # watchdog stop
                 self.log("watchdog stop (no command for 600 ms)")
@@ -251,60 +278,132 @@ def webcam_frames():
 
 # ---------------- pages ----------------
 SIM_PAGE = """<!DOCTYPE html><html><head><meta charset='utf-8'>
-<title>Car Simulator</title>
-<style>body{font-family:Arial;background:#f4f4f4;color:#171a20;margin:16px}
-canvas{background:#fff;border:1px solid #ccc;border-radius:8px;max-width:100%}
-button{padding:8px 14px;margin:2px;border:1px solid #ccc;border-radius:6px;background:#fff;cursor:pointer}
-button.on{background:#2a6;color:#fff}</style></head><body>
-<h2>Human Following Robot - Car Simulator</h2>
-<p>Drag the <b style='color:#1e5ac8'>person</b> around the room. Drive from the
-<a href='/dashboard' target='_blank'>dashboard</a> or the follow script.
-Pairing:
-<button data-p='FRONT_REAR'>Front/Rear (straight only)</button>
-<button data-p='LEFT_RIGHT'>Left/Right (turn)</button>
-<button data-p='DIAGONAL'>Diagonal (strafe)</button>
-<button id='walk'>Person auto-walk: off</button>
-<button id='reset'>Reset car</button></p>
+<title>Human Following Robot - Simulator</title>
+<style>
+*{box-sizing:border-box;font-family:'Segoe UI',system-ui,Arial,sans-serif;margin:0}
+body{background:#0b1220;color:#e8eef7;padding:22px}
+header{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;flex-wrap:wrap;gap:10px}
+h1{font-size:24px}.sub{color:#8fa3bd;font-size:13px;margin-top:3px}
+.pill{background:#22c55e;color:#052e12;padding:8px 18px;border-radius:999px;font-weight:700;font-size:14px}
+.pill.wait{background:#182540;color:#8fa3bd}.pill.lost{background:#f59e0b;color:#3a2400}
+.grid{display:grid;grid-template-columns:1.9fr 1fr;gap:16px;max-width:1400px;margin:auto}
+@media(max-width:900px){.grid{grid-template-columns:1fr}}
+.card{background:#111a2c;border:1px solid #22314d;border-radius:18px;padding:16px;box-shadow:0 10px 30px rgba(0,0,0,.45)}
+.card h2{font-size:13px;text-transform:uppercase;letter-spacing:1.5px;color:#8fa3bd;margin-bottom:12px}
+canvas{width:100%;border-radius:12px;background:#0e1729;touch-action:none;cursor:grab}
+.sensors{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.sensor{background:#182540;border-radius:12px;padding:12px;text-align:center}
+.sensor b{font-size:28px;display:block}.sensor span{color:#8fa3bd;font-size:12px;text-transform:uppercase;letter-spacing:1px}
+.warn{color:#f59e0b!important}.danger{color:#ef4444!important}
+.pad{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+button{background:#182540;color:#e8eef7;border:1px solid #22314d;border-radius:12px;padding:13px 6px;font-size:15px;cursor:pointer;user-select:none;touch-action:none}
+button:hover{border-color:#38bdf8}button.on{background:#22c55e;color:#052e12;font-weight:700;border-color:#22c55e}
+.pad .go{background:#22c55e;color:#052e12;font-weight:700}
+.row{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}.row button{flex:1;min-width:140px}
+.log{font-size:13px;line-height:1.9;color:#8fa3bd;font-family:Consolas,monospace;white-space:pre-wrap}
+a{color:#38bdf8}
+</style></head><body>
+<header><div><h1>Human Following Robot — Simulator</h1>
+<div class='sub'>ESP32-CAM · L298N · 4× HC-SR04 · laptop YOLO brain ·
+<a href='/dashboard' target='_blank'>car dashboard</a></div></div>
+<div class='pill wait' id='statePill'>● WAIT</div></header>
+<div class='grid'>
+<div class='card'><h2>Room · 6.0 × 4.5 m · drag the person</h2>
 <canvas id='c' width='600' height='450'></canvas>
-<p id='info'></p><pre id='events' style='color:#555'></pre>
+<div class='row'>
+<button id='followBtn'>▶ Follow person</button>
+<button id='walk'>Person auto-walk: off</button>
+<button id='reset'>↺ Reset car</button></div>
+<div class='row'>
+<button data-p='FRONT_REAR'>Front/Rear (straight)</button>
+<button data-p='LEFT_RIGHT'>Left/Right (turn)</button>
+<button data-p='DIAGONAL'>Diagonal (strafe)</button></div></div>
+<div style='display:flex;flex-direction:column;gap:16px'>
+<div class='card'><h2>Ultrasonic sensors</h2><div class='sensors'>
+<div class='sensor'><span>Front</span><b id='sF'>--</b><span>cm</span></div>
+<div class='sensor'><span>Back</span><b id='sB'>--</b><span>cm</span></div>
+<div class='sensor'><span>Left</span><b id='sL'>--</b><span>cm</span></div>
+<div class='sensor'><span>Right</span><b id='sR'>--</b><span>cm</span></div>
+</div></div>
+<div class='card'><h2 id='driveTitle'>Drive · channels A 0 · B 0</h2>
+<div class='pad'>
+<button data-cmd='G'>↖</button><button data-cmd='F' class='go'>↑</button><button data-cmd='H'>↗</button>
+<button data-cmd='L'>←</button><button data-cmd='S'>■</button><button data-cmd='R'>→</button>
+<button data-cmd='1'>Ch A</button><button data-cmd='B'>↓</button><button data-cmd='2'>Ch B</button>
+</div></div>
+<div class='card'><h2>Event log</h2><div class='log' id='events'></div></div>
+</div></div>
 <script>
-const cv=document.getElementById('c'),ctx=cv.getContext('2d');let st=null,drag=false;
+const cv=document.getElementById('c'),ctx=cv.getContext('2d');let st=null,drag=false,timer=null;
 document.querySelectorAll('button[data-p]').forEach(b=>b.onclick=()=>
 fetch('/sim/pairing?p='+b.dataset.p));
 function pos(e){const r=cv.getBoundingClientRect();
 return[(e.clientX-r.left)*600/r.width,(e.clientY-r.top)*450/r.height];}
 cv.onpointerdown=e=>{const[x,y]=pos(e);
-if(st&&Math.hypot(x-st.person[0],y-st.person[1])<30)drag=true;};
+if(st&&Math.hypot(x-st.person[0],y-st.person[1])<34)drag=true;};
 cv.onpointermove=e=>{if(!drag)return;const[x,y]=pos(e);
 fetch('/sim/person?x='+x+'&y='+y);};
 addEventListener('pointerup',()=>drag=false);
-setInterval(()=>fetch('/sim/state').then(r=>r.json()).then(j=>{st=j;draw();}),100);
-function draw(){if(!st)return;ctx.clearRect(0,0,600,450);
-ctx.fillStyle='#bbb';st.obstacles.forEach(o=>ctx.fillRect(o[0],o[1],o[2],o[3]));
-ctx.strokeStyle='#9cf';ctx.beginPath();
-st.trail.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));ctx.stroke();
-ctx.fillStyle='#1e5ac8';ctx.beginPath();
-ctx.arc(st.person[0],st.person[1],15,0,7);ctx.fill();
-ctx.save();ctx.translate(st.x,st.y);ctx.rotate(st.heading);
-ctx.fillStyle=st.blocked?'#c00':'#222';ctx.fillRect(-22,-14,44,28);
-ctx.fillStyle='#2a6';ctx.fillRect(14,-4,10,8);ctx.restore();
-[[0,st.F,'#fa0'],[Math.PI,st.B,'#ccc'],[-Math.PI/2,st.L,'#ccc'],[Math.PI/2,st.R,'#ccc']]
-.forEach(([off,d,col])=>{ctx.strokeStyle=col;ctx.beginPath();ctx.moveTo(st.x,st.y);
-ctx.lineTo(st.x+Math.cos(st.heading+off)*Math.min(d,200),
-st.y+Math.sin(st.heading+off)*Math.min(d,200));ctx.stroke();});
-document.getElementById('info').textContent=
-'cmd '+st.cmd+' speed '+st.speed+' channels A='+st.chanA+' B='+st.chanB+
-' | F '+st.F+' B '+st.B+' L '+st.L+' R '+st.R+' cm'+
-(st.blocked?' | SAFETY BLOCK':'');
-document.querySelectorAll('button[data-p]').forEach(b=>
-b.className=b.dataset.p==st.pairing?'on':'');
-document.getElementById('events').textContent=st.events.join('\n');
-document.getElementById('walk').textContent=
-'Person auto-walk: '+(st.autoWalk?'on':'off');
-document.getElementById('walk').className=st.autoWalk?'on':'';}
+function send(c){fetch('/cmd?d='+c+'&s='+(c=='S'?0:210)).catch(()=>{});}
+document.querySelectorAll('button[data-cmd]').forEach(b=>{const c=b.dataset.cmd;
+b.addEventListener('pointerdown',e=>{e.preventDefault();send(c);
+timer=setInterval(()=>send(c),200);});
+const rel=()=>{if(timer){clearInterval(timer);timer=null;send('S');}};
+b.addEventListener('pointerup',rel);b.addEventListener('pointerleave',rel);});
+document.getElementById('followBtn').onclick=()=>
+fetch('/sim/follow?on='+(st&&st.follow?0:1));
 document.getElementById('walk').onclick=()=>
 fetch('/sim/autowalk?on='+(st&&st.autoWalk?0:1));
 document.getElementById('reset').onclick=()=>fetch('/sim/reset');
+setInterval(()=>fetch('/sim/state').then(r=>r.json()).then(j=>{st=j;draw();}),100);
+function fmt(v){return v>=999?'--':v;}
+function sensor(id,v){const el=document.getElementById(id);el.textContent=fmt(v);
+el.className=v<15?'danger':(v<40?'warn':'');}
+function draw(){if(!st)return;ctx.clearRect(0,0,600,450);
+ctx.strokeStyle='#1c2a44';ctx.lineWidth=1;
+for(let x=0;x<=600;x+=50){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,450);ctx.stroke();}
+for(let y=0;y<=450;y+=50){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(600,y);ctx.stroke();}
+ctx.fillStyle='#24365a';st.obstacles.forEach(o=>{
+ctx.beginPath();ctx.roundRect(o[0],o[1],o[2],o[3],8);ctx.fill();});
+ctx.strokeStyle='#22c55e';ctx.lineWidth=3;ctx.setLineDash([6,6]);ctx.beginPath();
+st.trail.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));ctx.stroke();
+ctx.setLineDash([]);
+[[0,st.F],[Math.PI,st.B],[-Math.PI/2,st.L],[Math.PI/2,st.R]].forEach(([off,d])=>{
+ctx.strokeStyle='#38bdf8';ctx.lineWidth=2;ctx.setLineDash([4,4]);ctx.beginPath();
+ctx.moveTo(st.x,st.y);
+ctx.lineTo(st.x+Math.cos(st.heading+off)*Math.min(d,220),
+st.y+Math.sin(st.heading+off)*Math.min(d,220));ctx.stroke();ctx.setLineDash([]);});
+ctx.save();ctx.translate(st.x,st.y);ctx.rotate(st.heading);
+ctx.fillStyle=st.blocked?'#ef4444':'#e8eef7';
+ctx.beginPath();ctx.roundRect(-34,-20,68,40,10);ctx.fill();
+ctx.fillStyle='#334155';ctx.beginPath();ctx.roundRect(-20,-13,34,26,6);ctx.fill();
+ctx.fillStyle='#0b1220';
+[[-24,-22],[24,-22],[-24,22],[24,22]].forEach(([x,y])=>{
+ctx.beginPath();ctx.arc(x,y,8,0,7);ctx.fill();});
+ctx.restore();
+ctx.strokeStyle='#22c55e';ctx.lineWidth=2;ctx.setLineDash([4,4]);
+ctx.beginPath();ctx.arc(st.person[0],st.person[1],26,0,7);ctx.stroke();ctx.setLineDash([]);
+ctx.fillStyle='#22c55e';ctx.beginPath();
+ctx.arc(st.person[0],st.person[1],16,0,7);ctx.fill();
+const dist=Math.round(Math.hypot(st.person[0]-st.x,st.person[1]-st.y));
+ctx.fillStyle='#cbd5e1';ctx.font='14px Segoe UI';ctx.textAlign='center';
+ctx.fillText('person · '+dist+' cm',st.person[0],st.person[1]-36);
+sensor('sF',st.F);sensor('sB',st.B);sensor('sL',st.L);sensor('sR',st.R);
+document.getElementById('driveTitle').textContent=
+'Drive · cmd '+st.cmd+' · channels A '+st.chanA+' · B '+st.chanB+
+(st.blocked?' · SAFETY BLOCK':'');
+const pill=document.getElementById('statePill');
+pill.textContent=st.follow?'● FOLLOW':(st.cmd!='S'?'● MANUAL':'● WAIT');
+pill.className='pill'+(st.follow?'':(st.cmd!='S'?' lost':' wait'));
+const fb=document.getElementById('followBtn');
+fb.textContent=st.follow?'■ Stop following':'▶ Follow person';
+fb.className=st.follow?'on':'';
+document.querySelectorAll('button[data-p]').forEach(b=>
+b.className=b.dataset.p==st.pairing?'on':'');
+document.getElementById('events').textContent=st.events.join('\n');
+const w=document.getElementById('walk');
+w.textContent='Person auto-walk: '+(st.autoWalk?'on':'off');
+w.className=st.autoWalk?'on':'';}
 </script></body></html>"""
 
 DASHBOARD_PAGE = SIM_PAGE  # replaced below from firmware-style template
@@ -395,6 +494,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send_body(dashboard_page())
         elif u.path == "/cmd":
             with CAR.lock:
+                if CAR.follow:
+                    CAR.follow = False
+                    CAR.log("follow mode off (manual command)")
                 if q.get("d"):
                     CAR.cmd = q["d"][0]
                 if "s" in q:
@@ -402,13 +504,13 @@ class Handler(BaseHTTPRequestHandler):
                 CAR.last_cmd = time.time()
             f, b, l, r = CAR.distances()
             self.send_body(json.dumps(
-                {"cmd": CAR.cmd, "F": f, "B": b, "L": l, "R": r}),
+                {"cmd": CAR.cmd, "follow": CAR.follow, "F": f, "B": b, "L": l, "R": r}),
                 "application/json")
         elif u.path == "/status":
             f, b, l, r = CAR.distances()
             self.send_body(json.dumps(
                 {"cam": True, "camErr": 0, "psram": True, "cmd": CAR.cmd,
-                 "F": f, "B": b, "L": l, "R": r}), "application/json")
+                 "follow": CAR.follow, "F": f, "B": b, "L": l, "R": r}), "application/json")
         elif u.path == "/sim/state":
             f, b, l, r = CAR.distances()
             with CAR.lock:
@@ -418,7 +520,7 @@ class Handler(BaseHTTPRequestHandler):
                          "blocked": CAR.blocked, "pairing": CAR.pairing,
                          "person": [CAR.person_x, CAR.person_y],
                          "obstacles": OBSTACLES, "events": CAR.events, "trail": CAR.trail, "autoWalk": CAR.auto_walk,
-                         "F": f, "B": b, "L": l, "R": r}
+                         "follow": CAR.follow, "F": f, "B": b, "L": l, "R": r}
             self.send_body(json.dumps(state), "application/json")
         elif u.path == "/sim/person":
             with CAR.lock:
@@ -435,6 +537,12 @@ class Handler(BaseHTTPRequestHandler):
             with CAR.lock:
                 CAR.auto_walk = q.get("on") == "1"
                 CAR.log("person auto-walk " + ("on" if CAR.auto_walk else "off"))
+            self.send_body("{}")
+        elif u.path == "/sim/follow":
+            with CAR.lock:
+                CAR.follow = q.get("on") == "1"
+                CAR.log("follow mode " + ("ON - car chases the person"
+                        if CAR.follow else "off"))
             self.send_body("{}")
         elif u.path == "/sim/pairing":
             with CAR.lock:
