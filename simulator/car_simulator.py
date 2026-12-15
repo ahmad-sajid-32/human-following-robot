@@ -416,7 +416,7 @@ class Car:
                                       self.person2_y + dy / d * step)
 
 
-VERSION = "v30"
+VERSION = "v31"
 logging.basicConfig(level=logging.INFO,
                     format="%(asctime)s | %(levelname)-5s | %(name)s | %(message)s",
                     datefmt="%H:%M:%S")
@@ -512,13 +512,21 @@ def synthetic_frames():
         time.sleep(0.1)
 
 
+_WEBCAM_DEAD = False
+
+
 def webcam_frames():
+    global _WEBCAM_DEAD
+    if _WEBCAM_DEAD:
+        yield from synthetic_frames()
+        return
     import os
     os.environ.setdefault("OPENCV_LOG_LEVEL", "ERROR")
     import cv2  # only needed for --webcam
     cap = cv2.VideoCapture(0, cv2.CAP_DSHOW)  # DSHOW avoids MSMF grab spam on Windows
     fails = 0
     if not cap.isOpened():
+        _WEBCAM_DEAD = True
         log.error("webcam not available (busy or missing) - "
                   "falling back to synthetic camera")
         yield from synthetic_frames()
@@ -528,6 +536,7 @@ def webcam_frames():
         if not ok:
             fails += 1
             if fails > 30:
+                _WEBCAM_DEAD = True
                 log.error("webcam stopped delivering frames - "
                           "falling back to synthetic camera")
                 cap.release()
@@ -612,7 +621,7 @@ button.on{background:var(--accent);color:var(--on-accent);
 a{color:var(--info)}
 </style></head><body>
 <header><div><h1>Human Following Robot — Simulator</h1>
-<div class='sub'>ESP32-CAM · L298N · 4× HC-SR04 · laptop YOLO brain · v30 ·
+<div class='sub'>ESP32-CAM · L298N · 4× HC-SR04 · laptop YOLO brain · v31 ·
 <a href='/dashboard' target='_blank'>car dashboard</a></div></div>
 <div class='pill wait' id='statePill'>● WAIT</div></header>
 <div class='grid'>
@@ -812,7 +821,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         u = urlparse(self.path)
-        if u.path.startswith(("/cmd", "/sim/")) and u.path not in ("/sim/state", "/sim/person", "/sim/person2"):
+        if u.path.startswith(("/cmd", "/sim/")) and u.path not in ("/sim/state", "/sim/person", "/sim/person2", "/sim/clientlog"):
             stamp = time.strftime("%H:%M:%S")
             CAR.actions = ([f"{stamp} {self.path}"] + CAR.actions)[:10]
             # log only when the command changes; hold-to-drive
@@ -914,7 +923,10 @@ class Handler(BaseHTTPRequestHandler):
                         ("ON" if CAR.dash_follow else "off"))
             self.send_body("{}")
         elif u.path == "/sim/clientlog":
-            log.warning("browser %s", q.get("m", ""))
+            msg = q.get("m", "")
+            if getattr(self.server, "last_browser", None) != msg:
+                self.server.last_browser = msg
+                log.warning("browser %s", msg)
             self.send_body("{}")
         elif u.path == "/sim/follow":
             with CAR.lock:
