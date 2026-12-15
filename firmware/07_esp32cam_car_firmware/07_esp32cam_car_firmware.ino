@@ -361,8 +361,16 @@ window.onerror=function(m,u,l){
 fetch('/sim/clientlog?m='+encodeURIComponent('DASH JS ERROR '+l+': '+m))
 .catch(function(){});};
 var timer=null,followOn=false;
-document.getElementById('cam').src=
-'http://'+location.hostname+':'+(location.port=='8080'?'8080':'81')+'/stream';
+var camEl=document.getElementById('cam');
+var rawStream='http://'+location.hostname+':'+(location.port=='8080'?'8080':'81')+'/stream';
+var annStream='http://127.0.0.1:8090/annotated';
+function useRaw(){if(camEl.src!==rawStream)camEl.src=rawStream;}
+camEl.onerror=function(){useRaw();};
+camEl.src=annStream;
+setInterval(function(){
+  // if annotated feed is down, keep raw; retry annotated every 15s
+  if(camEl.src===rawStream){camEl.src=annStream;}
+},15000);
 function send(c){var s=document.getElementById('speed').value;
 fetch('/cmd?d='+c+'&s='+(c=='S'?0:s)+'&src=ui').catch(function(){});}
 function start(c){stopT();send(c);
