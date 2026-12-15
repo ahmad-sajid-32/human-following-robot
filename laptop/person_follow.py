@@ -437,7 +437,7 @@ class AnnotatedServer:
                                 + str(len(data)).encode()
                                 + b"\r\n\r\n" + data)
                         time.sleep(0.08)
-                except (BrokenPipeError, ConnectionResetError):
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                     pass
 
         self.server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
