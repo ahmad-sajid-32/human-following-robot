@@ -71,6 +71,14 @@ DIST_FAST = 110         # beyond this: drive fast
 FRONT_BLOCK_CM = 18     # sensor this close + person far = obstacle
 
 
+def post_event(msg):
+    """Send an event to the dashboard event log (best effort)."""
+    try:
+        requests.get(f"{CAR}/event", params={"m": msg}, timeout=0.5)
+    except Exception:
+        pass
+
+
 def decide(cx: float, height_frac: float,
            dist_cm: float | None = None,
            sensors: dict | None = None) -> tuple[str, int]:
@@ -607,6 +615,7 @@ class SensorPoller:
         import threading
         self.distances = None     # dict F/B/L/R or None if unreachable
         self.follow = None        # dashboard Follow toggle, None=unknown
+        self.snapshots = False    # dashboard phone-snapshot toggle
         self._stop = False
         self._thread = threading.Thread(target=self._run, args=(car_url,),
                                         daemon=True)
@@ -626,6 +635,7 @@ class SensorPoller:
                     out[k] = sorted(history[k])[len(history[k]) // 2]
                 self.distances = out
                 self.follow = d.get("follow")
+                self.snapshots = bool(d.get("snapshots"))
             except Exception:
                 self.distances = None
             time.sleep(0.2)       # 5 Hz is plenty for following
@@ -788,11 +798,12 @@ def main() -> None:
             else:
                 obstacles.append((cls, *norm))
                 if cls in watch_ids:
-                    if args.snapshots and COCO_NAMES[cls] not in seen_events:
+                    if (args.snapshots or sensors.snapshots) and COCO_NAMES[cls] not in seen_events:
                         seen_events.add(COCO_NAMES[cls])
                         cv2.imwrite(
                             f"snapshots/{time.strftime('%H%M%S')}"
                             f"_{COCO_NAMES[cls]}_found.jpg", frame)
+                        post_event(f"{COCO_NAMES[cls]} spotted - snapshot saved")
                     cv2.rectangle(frame, (int(x1), int(y1)),
                                   (int(x2), int(y2)), (255, 0, 255), 2)
                     cv2.putText(frame, COCO_NAMES[cls].upper(),
@@ -829,7 +840,7 @@ def main() -> None:
                 cv2.putText(frame, COCO_NAMES[cls].upper() + " ?",
                             (int(x1), int(y1) - 6),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 0, 255), 2)
-                if args.snapshots and COCO_NAMES[cls] not in seen_events:
+                if (args.snapshots or sensors.snapshots) and COCO_NAMES[cls] not in seen_events:
                     seen_events.add(COCO_NAMES[cls])
                     cv2.imwrite(f"snapshots/{time.strftime('%H%M%S')}"
                                 f"_{COCO_NAMES[cls]}_found.jpg", frame)
@@ -896,7 +907,7 @@ def main() -> None:
                               (0, 0, 255), 3)
                 cv2.putText(frame, "POTHOLE", (int(x1), int(y1) - 6),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.9, (0, 0, 255), 2)
-            if pboxes and args.snapshots and "pothole" not in seen_events:
+            if pboxes and (args.snapshots or sensors.snapshots) and "pothole" not in seen_events:
                 seen_events.add("pothole")
                 cv2.imwrite(f"snapshots/{time.strftime('%H%M%S')}"
                             f"_pothole_found.jpg", frame)
@@ -933,10 +944,6 @@ def main() -> None:
             cv2.putText(frame, f"ROUGH SURFACE? shake {shake:.0f}",
                         (20, 175), cv2.FONT_HERSHEY_SIMPLEX, 0.8,
                         (0, 165, 255), 2)
-        if args.snapshots and state != prev_state and prev_state:
-            stamp = time.strftime("%H%M%S")
-            cv2.imwrite(f"snapshots/{stamp}_{prev_state}_to_{state}.jpg",
-                        frame)
         prev_state = state
         if args.record:
             if writer is None:
