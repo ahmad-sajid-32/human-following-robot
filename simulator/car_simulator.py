@@ -323,7 +323,7 @@ h1::before{content:'▣ ';color:var(--accent)}
 .card h2{font-size:12px;text-transform:uppercase;letter-spacing:2px;
   color:var(--text-muted);margin-bottom:12px;
   border-bottom:1px dashed var(--border);padding-bottom:8px}
-canvas{width:100%;border-radius:var(--radius);background:var(--room);
+canvas{width:100%;aspect-ratio:4/3;display:block;border-radius:var(--radius);background:var(--room);
   border:1px solid var(--border);touch-action:none;cursor:grab}
 .sensors{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .sensor{background:var(--surface-2);border:1px dashed var(--border);
@@ -378,6 +378,8 @@ a{color:var(--info)}
 </div></div>
 <script>
 const cv=document.getElementById('c'),ctx=cv.getContext('2d');let st=null,drag=false,timer=null;
+if(!ctx.roundRect){CanvasRenderingContext2D.prototype.roundRect=
+function(x,y,w,h){this.rect(x,y,w,h);return this;};}
 document.querySelectorAll('button[data-p]').forEach(b=>b.onclick=()=>
 fetch('/sim/pairing?p='+b.dataset.p));
 function pos(e){const r=cv.getBoundingClientRect();
@@ -398,7 +400,8 @@ fetch('/sim/follow?on='+(st&&st.follow?0:1));
 document.getElementById('walk').onclick=()=>
 fetch('/sim/autowalk?on='+(st&&st.autoWalk?0:1));
 document.getElementById('reset').onclick=()=>fetch('/sim/reset');
-setInterval(()=>fetch('/sim/state').then(r=>r.json()).then(j=>{st=j;draw();}),100);
+setInterval(()=>fetch('/sim/state').then(r=>r.json()).then(j=>{st=j;draw();})
+.catch(e=>{document.getElementById('statePill').textContent='● NO LINK';}),100);
 function fmt(v){return v>=999?'--':v;}
 function sensor(id,v){const el=document.getElementById(id);el.textContent=fmt(v);
 el.className=v<15?'danger':(v<40?'warn':'');}
