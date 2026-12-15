@@ -62,7 +62,10 @@ class Car:
         self.escaping = False    # reversing out from a blocked nose
         self.escape_until = 0.0  # timed escape (ray flickers at corners)
         self.avoid_side = None   # committed arc side around an obstacle
-        self.waypoints = []      # corner waypoints around blocking obstacle
+        self.escape_tries = 0    # failed escapes without progress
+        self.best_dist = None    # closest person distance this episode
+        self.blocked_wait = False  # stopped after 2 tries, waiting
+        self.wait_person = None  # person position when we gave up
         self.walk2_target = (120.0, 110.0)
         self.blocked = False
         self.chan_a = self.chan_b = 0
@@ -156,7 +159,36 @@ class Car:
         distance), computed from true person position. Pairing still
         limits physics: FRONT_REAR cannot turn, DIAGONAL strafes."""
         dist_f, _b, dist_l, dist_r = self.distances()
+        if self.blocked_wait:
+            # Stopped after 2 failed tries. Resume only when the way
+            # ahead is genuinely clear (person moved / obstacle gone).
+            person_moved = (self.wait_person is not None and math.hypot(
+                self.person_x - self.wait_person[0],
+                self.person_y - self.wait_person[1]) > 60)
+            if dist_f > 110 or person_moved:
+                self.blocked_wait = False
+                self.escape_tries = 0
+                self.best_dist = None
+                self.log("path clear, resuming follow")
+            else:
+                return "S", 0
         if dist_f < 18 and not self.escaping:
+            # Count tries: an escape that does not get us closer to
+            # the person than before is a failed try. Two in a row
+            # without progress -> stop instead of looping forever.
+            person_d = math.hypot(self.person_x - self.x,
+                                  self.person_y - self.y)
+            if self.best_dist is None or person_d < self.best_dist - 30:
+                self.best_dist = person_d
+                self.escape_tries = 1
+            else:
+                self.escape_tries += 1
+            if self.escape_tries > 2:
+                self.blocked_wait = True
+                self.wait_person = (self.person_x, self.person_y)
+                self.log("blocked: 2 escape tries without progress, "
+                         "stopping and waiting")
+                return "S", 0
             self.escaping = True
             self.escape_until = time.time() + 1.2
         if self.escaping and time.time() > self.escape_until:
@@ -190,40 +222,14 @@ class Car:
             if diff > 0.18:
                 return "Q", 185
             return ("B", 185) if dist < 38 else ("S", 0)
-        # Obstacle between car and person: drive to a corner waypoint
-        # around it instead of charging in, reversing out, looping.
-        # (Simulator knows the room; the laptop script stays reactive.)
-        if self.waypoints:
-            wx, wy = self.waypoints[0]
-            if math.hypot(wx - self.x, wy - self.y) < 28:
-                self.waypoints.pop(0)
-            if self.waypoints:
-                wx, wy = self.waypoints[0]
-                dx, dy, dist = wx - self.x, wy - self.y, math.hypot(
-                    wx - self.x, wy - self.y)
-                diff = math.atan2(dy, dx) - self.heading
-                while diff > math.pi:
-                    diff -= 2 * math.pi
-                while diff < -math.pi:
-                    diff += 2 * math.pi
-        if not self.waypoints and dist_f < 110 and dist_f < dist - 25:
-            for ox, oy, ow, oh, _label in OBSTACLES:
-                # segment car->person vs obstacle expanded by 30 cm
-                ex, ey, ew, eh = ox - 30, oy - 30, ow + 60, oh + 60
-                steps = 24
-                blocked_seg = any(
-                    ex < self.x + (tx - self.x) * i / steps < ex + ew and
-                    ey < self.y + (ty - self.y) * i / steps < ey + eh
-                    for i in range(steps + 1))
-                if blocked_seg:
-                    # go around the freer side: near corner, then far
-                    # corner on the same side (never through the box)
-                    if dist_l >= dist_r:
-                        self.waypoints = [(ex, ey), (ex + ew, ey)]
-                    else:
-                        self.waypoints = [(ex, ey + eh),
-                                          (ex + ew, ey + eh)]
-                    break
+        # Obstacle between car and person: arc around the freer side,
+        # committed to that side until clear (re-choosing flips G/H).
+        if dist_f < 90 and dist_f < dist - 25 and abs(diff) < 0.65:
+            if self.avoid_side is None:
+                self.avoid_side = "G" if dist_l >= dist_r else "H"
+            return self.avoid_side, 185
+        if dist_f > 110:
+            self.avoid_side = None
         speed = 255 if dist > 160 else 185
         if abs(diff) > 0.65:
             return ("L" if diff < 0 else "R"), 215
@@ -362,7 +368,7 @@ class Car:
                                       self.person2_y + dy / d * step)
 
 
-VERSION = "v20"
+VERSION = "v21"
 CAR = Car()
 USE_WEBCAM = False
 
@@ -516,7 +522,7 @@ button.on{background:var(--accent);color:var(--on-accent);
 a{color:var(--info)}
 </style></head><body>
 <header><div><h1>Human Following Robot — Simulator</h1>
-<div class='sub'>ESP32-CAM · L298N · 4× HC-SR04 · laptop YOLO brain · v20 ·
+<div class='sub'>ESP32-CAM · L298N · 4× HC-SR04 · laptop YOLO brain · v21 ·
 <a href='/dashboard' target='_blank'>car dashboard</a></div></div>
 <div class='pill wait' id='statePill'>● WAIT</div></header>
 <div class='grid'>

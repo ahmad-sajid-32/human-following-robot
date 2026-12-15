@@ -55,7 +55,7 @@ def test_obstacle_at_sensor_not_person():
                                  sensors={"F":12,"B":200,"L":200,"R":200})
     assert cmd == "B" and "reversing out" in why  # auto reverse-out
 def test_obstacle_arcs_to_freer_side():
-    cmd, _, why = decide_explain(0.5, 0.25, dist_cm=70,
+    cmd, _, why = decide_explain(0.5, 0.20, dist_cm=70,
                                  sensors={"F":70,"B":200,"L":250,"R":60})
     assert cmd == "G"
 def test_person_really_close_still_backs():
@@ -201,3 +201,13 @@ def test_blocked_nose_reverses_out():
     from person_follow import decide_explain
     assert decide_explain(0.5, 0.3, 10, {"F":10,"B":200,"L":200,"R":60})[0] == "E"
     assert decide_explain(0.5, 0.3, 10, {"F":10,"B":200,"L":50,"R":55})[0] == "B"
+
+
+def test_stuck_monitor_stops_after_two_tries():
+    from person_follow import StuckMonitor
+    m = StuckMonitor()
+    assert m.update("B", "blocked ahead, reversing out", 0.25, 20)[0] == "B"
+    assert m.update("B", "blocked ahead, reversing out", 0.25, 20)[0] == "B"
+    assert m.update("B", "blocked ahead, reversing out", 0.25, 20)[0] == "S"
+    assert m.update("F", "following", 0.25, 20)[0] == "S"   # still waiting
+    assert m.update("F", "following", 0.25, 150)[0] == "F"  # clear: resume

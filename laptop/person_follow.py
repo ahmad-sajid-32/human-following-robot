@@ -391,6 +391,39 @@ def lost_command(seconds_lost: float, last_offset: float | None,
     return "S", 0, "no person"
 
 
+class StuckMonitor:
+    """Stops the loop: if reverse-out escapes keep happening without
+    the person getting closer, give up after 2 tries and wait until
+    the obstacle clears or the person moves. Reactive avoidance
+    cannot solve every geometry; looping forever is worse than
+    stopping honestly."""
+
+    def __init__(self, max_tries=2):
+        self.tries = 0
+        self.best_height = None
+        self.waiting = False
+        self.max_tries = max_tries
+
+    def update(self, cmd, reason, height_frac, dist_cm):
+        if self.waiting:
+            if dist_cm is None or dist_cm > 110:
+                self.waiting = False
+                self.tries = 0
+                self.best_height = None
+            else:
+                return "S", 0, "blocked: stopped after 2 tries, waiting"
+        if "reversing out" in reason:
+            if self.best_height is None or height_frac > self.best_height + 0.08:
+                self.best_height = height_frac
+                self.tries = 1
+            else:
+                self.tries += 1
+            if self.tries > self.max_tries:
+                self.waiting = True
+                return "S", 0, "blocked: stopped after 2 tries, waiting"
+        return cmd, None, reason
+
+
 class TargetTracker:
     """Locks onto ONE person and keeps following that same person.
 
@@ -540,6 +573,7 @@ def main() -> None:
     lost_since = None
     stable_cmd, pending_cmd, pending_count = "S", None, 0
     tracker = TargetTracker()
+    stuck = StuckMonitor()
     sensors = SensorPoller(CAR)
     last_offset, last_seen_at = None, 0.0
     cx_ema, h_ema = Ema(), Ema()
@@ -647,6 +681,10 @@ def main() -> None:
                 target_hist = (hist / (hist.sum() + 1e-9)).tolist()
             cmd, speed, reason = decide_explain(
                 cx, height_frac, sensors.front(), sensors.distances)
+            stuck_cmd, _sp, reason = stuck.update(
+                cmd, reason, height_frac, sensors.front())
+            if stuck_cmd == "S" and cmd != "S":
+                cmd, speed = "S", 0
             cv2.putText(frame, reason, (20, 115),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255), 2)
             if blocking and cmd in ("F", "G", "H"):
