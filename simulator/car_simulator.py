@@ -127,13 +127,18 @@ class Car:
                         break
             if ok and 0 < tmin < best:
                 best = tmin
-        # person as a 30 cm circle
-        px, py = self.person_x - self.x, self.person_y - self.y
-        proj = px * dx + py * dy
-        if proj > 0:
-            perp2 = px * px + py * py - proj * proj
-            if perp2 < 15 * 15:
-                best = min(best, proj - math.sqrt(15 * 15 - perp2))
+        # people as 30 cm circles (both, when 2-person mode is on:
+        # sensors report whichever body is nearest, like real sonar)
+        people = [(self.person_x, self.person_y)]
+        if self.two_person:
+            people.append((self.person2_x, self.person2_y))
+        for person_x, person_y in people:
+            px, py = person_x - self.x, person_y - self.y
+            proj = px * dx + py * dy
+            if proj > 0:
+                perp2 = px * px + py * py - proj * proj
+                if perp2 < 15 * 15:
+                    best = min(best, proj - math.sqrt(15 * 15 - perp2))
         return int(best) if best < 400 else 999
 
     def distances(self):
@@ -304,7 +309,7 @@ class Car:
                                       self.person2_y + dy / d * step)
 
 
-VERSION = "v17"
+VERSION = "v18"
 CAR = Car()
 USE_WEBCAM = False
 
@@ -334,28 +339,42 @@ def camera_frame():
     """Simple first-person view: floor, horizon, person block by bearing."""
     w, h = 320, 240
     with CAR.lock:
-        px, py = CAR.person_x - CAR.x, CAR.person_y - CAR.y
-        heading = CAR.heading
-        blocked = CAR.blocked
-    dist = max(math.hypot(px, py), 1.0)
-    bearing = (math.atan2(py, px) - heading + math.pi) % (2 * math.pi) - math.pi
+        people = [(CAR.person_x, CAR.person_y, CAR.locked == 1)]
+        if CAR.two_person:
+            people.append((CAR.person2_x, CAR.person2_y,
+                           CAR.locked == 2))
+        car_x, car_y, heading, blocked = (CAR.x, CAR.y, CAR.heading,
+                                          CAR.blocked)
     fov = math.radians(60)
+    figures = []
+    for person_x, person_y, is_locked in people:
+        px, py = person_x - car_x, person_y - car_y
+        dist = max(math.hypot(px, py), 1.0)
+        bearing = ((math.atan2(py, px) - heading + math.pi)
+                   % (2 * math.pi) - math.pi)
+        if abs(bearing) >= fov:
+            continue
+        person_h = min(int(9000 / dist), h)
+        figures.append((dist, int(w / 2 + (bearing / fov) * w),
+                        max(int(person_h * 0.35), 4), h - person_h,
+                        is_locked))
+    figures.sort(reverse=True)   # far first, near paints over
     rows = []
-    person_h = min(int(9000 / dist), h)
-    person_w = max(int(person_h * 0.35), 4)
-    cx = int(w / 2 + (bearing / fov) * w)
-    top = h - person_h
     for y in range(h):
-        if y < h // 2:
-            base = (135, 180, 220)       # sky/wall
-        else:
-            base = (90, 90, 95)          # floor
+        base = (135, 180, 220) if y < h // 2 else (90, 90, 95)
         row = bytearray(base * w)
-        if top <= y < h and abs(bearing) < fov:
-            x0, x1 = max(cx - person_w // 2, 0), min(cx + person_w // 2, w)
-            colour = (200, 40, 40) if blocked else (30, 90, 200)
-            for x in range(x0, x1):
-                row[x * 3:x * 3 + 3] = bytes(colour)
+        for _dist, cx, person_w, top, is_locked in figures:
+            if top <= y < h:
+                x0 = max(cx - person_w // 2, 0)
+                x1 = min(cx + person_w // 2, w)
+                if blocked and is_locked:
+                    colour = (200, 40, 40)
+                elif is_locked:
+                    colour = (230, 170, 30)    # locked: amber
+                else:
+                    colour = (34, 211, 238)    # other person: cyan
+                for x in range(x0, x1):
+                    row[x * 3:x * 3 + 3] = bytes(colour)
         rows.append(row)
     return png_bytes(w, h, rows)
 
@@ -444,7 +463,7 @@ button.on{background:var(--accent);color:var(--on-accent);
 a{color:var(--info)}
 </style></head><body>
 <header><div><h1>Human Following Robot — Simulator</h1>
-<div class='sub'>ESP32-CAM · L298N · 4× HC-SR04 · laptop YOLO brain · v17 ·
+<div class='sub'>ESP32-CAM · L298N · 4× HC-SR04 · laptop YOLO brain · v18 ·
 <a href='/dashboard' target='_blank'>car dashboard</a></div></div>
 <div class='pill wait' id='statePill'>● WAIT</div></header>
 <div class='grid'>
