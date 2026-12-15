@@ -416,7 +416,7 @@ class Car:
                                       self.person2_y + dy / d * step)
 
 
-VERSION = "v32"
+VERSION = "v33"
 logging.basicConfig(level=logging.INFO,
                     format="%(asctime)s | %(levelname)-5s | %(name)s | %(message)s",
                     datefmt="%H:%M:%S")
@@ -642,7 +642,7 @@ button.on{background:var(--accent);color:var(--on-accent);
 a{color:var(--info)}
 </style></head><body>
 <header><div><h1>Human Following Robot — Simulator</h1>
-<div class='sub'>ESP32-CAM · L298N · 4× HC-SR04 · laptop YOLO brain · v32 ·
+<div class='sub'>ESP32-CAM · L298N · 4× HC-SR04 · laptop YOLO brain · v33 ·
 <a href='/dashboard' target='_blank'>car dashboard</a></div></div>
 <div class='pill wait' id='statePill'>● WAIT</div></header>
 <div class='grid'>
@@ -1001,7 +1001,15 @@ def main():
     log.info("dashboard http://127.0.0.1:%s/dashboard", args.port)
     log.info("follow: py laptop/person_follow.py --car http://127.0.0.1:%s "
              "--stream http://127.0.0.1:%s/stream", args.port, args.port)
-    ThreadingHTTPServer(("127.0.0.1", args.port), Handler).serve_forever()
+    class QuietServer(ThreadingHTTPServer):
+        def handle_error(self, request, client_address):
+            import sys
+            exc = sys.exc_info()[1]
+            if isinstance(exc, (ConnectionResetError,
+                                ConnectionAbortedError, BrokenPipeError)):
+                return  # client went away; not an error
+            super().handle_error(request, client_address)
+    QuietServer(("127.0.0.1", args.port), Handler).serve_forever()
 
 
 if __name__ == "__main__":

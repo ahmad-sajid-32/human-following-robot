@@ -447,7 +447,16 @@ class AnnotatedServer:
                 except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                     pass
 
-        self.server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
+        class QuietServer(ThreadingHTTPServer):
+            def handle_error(self, request, client_address):
+                import sys
+                exc = sys.exc_info()[1]
+                if isinstance(exc, (ConnectionResetError,
+                                    ConnectionAbortedError,
+                                    BrokenPipeError)):
+                    return
+                super().handle_error(request, client_address)
+        self.server = QuietServer(("0.0.0.0", port), Handler)
         threading.Thread(target=self.server.serve_forever,
                          daemon=True).start()
         log.info("annotated stream http://127.0.0.1:%s/annotated", port)
