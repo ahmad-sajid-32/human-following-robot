@@ -315,7 +315,7 @@ font-weight:600;cursor:pointer;margin-right:10px;touch-action:none;user-select:n
 .col{display:flex;flex-direction:column;gap:16px}
 .row2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
 </style></head><body>
-<header><div><h1>Human Following Robot</h1>
+<header><div><h1><svg width='30' height='30' viewBox='0 0 100 100' style='vertical-align:-6px;margin-right:8px'><path fill='#cc0000' d='M50 8 L92 22 L86 34 L56 26 L54 92 L46 92 L44 26 L14 34 L8 22 Z'/><path fill='#cc0000' d='M28 12 Q50 2 72 12 L70 18 Q50 10 30 18 Z'/></svg>Human Following Robot</h1>
 <div class='sub'>ESP32-CAM car dashboard</div></div>
 <div class='sub' id='conn'>connecting...</div></header>
 <div class='grid'>
