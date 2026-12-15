@@ -415,7 +415,7 @@ class Car:
                                       self.person2_y + dy / d * step)
 
 
-VERSION = "v25"
+VERSION = "v26"
 CAR = Car()
 USE_WEBCAM = False
 
@@ -569,7 +569,7 @@ button.on{background:var(--accent);color:var(--on-accent);
 a{color:var(--info)}
 </style></head><body>
 <header><div><h1>Human Following Robot — Simulator</h1>
-<div class='sub'>ESP32-CAM · L298N · 4× HC-SR04 · laptop YOLO brain · v25 ·
+<div class='sub'>ESP32-CAM · L298N · 4× HC-SR04 · laptop YOLO brain · v26 ·
 <a href='/dashboard' target='_blank'>car dashboard</a></div></div>
 <div class='pill wait' id='statePill'>● WAIT</div></header>
 <div class='grid'>
@@ -772,7 +772,11 @@ class Handler(BaseHTTPRequestHandler):
         if u.path.startswith(("/cmd", "/sim/")) and u.path not in ("/sim/state", "/sim/person", "/sim/person2"):
             stamp = time.strftime("%H:%M:%S")
             CAR.actions = ([f"{stamp} {self.path}"] + CAR.actions)[:10]
-            print(f"[control] {self.path}", flush=True)
+            # log only when the command changes; hold-to-drive
+            # repeats the same /cmd many times per second
+            if getattr(self.server, "last_control", None) != self.path:
+                self.server.last_control = self.path
+                print(f"[control] {self.path}", flush=True)
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         if u.path == "/":
             self.send_body(SIM_PAGE)
