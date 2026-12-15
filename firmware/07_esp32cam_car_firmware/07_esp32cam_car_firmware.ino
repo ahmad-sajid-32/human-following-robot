@@ -88,6 +88,7 @@ bool cameraOk = false;
 int cameraErr = 0;              // esp_camera_init() result, shown on page
 bool psramOk = false;
 char currentCmd = 'S';
+bool followMode = false;  // dashboard Follow toggle; laptop reads /status
 int currentSpeed = 0;           // 0..255
 
 // ---------------- motors ----------------
@@ -113,7 +114,7 @@ void applyDrive() {
     // turn/strafe requests become stop (person off-centre = wait).
     switch (currentCmd) {
       case 'F': case 'G': case 'H': chanA = s;  chanB = s;  break;
-      case 'B':                     chanA = -s; chanB = -s; break;
+      case 'B': case 'Q': case 'E': chanA = -s; chanB = -s; break;
       default:                      chanA = 0;  chanB = 0;  break;  // L/R/S
     }
   } else if (PAIRING == PAIRING_DIAGONAL) {
@@ -131,8 +132,10 @@ void applyDrive() {
       case 'B': chanA = -s;    chanB = -s;    break;
       case 'L': chanA = -s;    chanB = s;     break;  // turn left
       case 'R': chanA = s;     chanB = -s;    break;  // turn right
-      case 'G': chanA = s / 2; chanB = s;     break;
-      case 'H': chanA = s;     chanB = s / 2; break;
+      case 'G': chanA = s / 2;  chanB = s;      break;  // fwd arc left
+      case 'H': chanA = s;      chanB = s / 2;  break;  // fwd arc right
+      case 'Q': chanA = -s / 2; chanB = -s;     break;  // reverse arc left
+      case 'E': chanA = -s;     chanB = -s / 2; break;  // reverse arc right
       default:  chanA = 0;     chanB = 0;     break;
     }
   }
@@ -199,6 +202,9 @@ static esp_err_t cmd_handler(httpd_req_t *req) {
       currentCmd = val[0];
     if (httpd_query_key_value(query, "s", val, sizeof(val)) == ESP_OK)
       currentSpeed = constrain(atoi(val), 0, 255);
+    char srcv[8] = {0};
+    if (httpd_query_key_value(query, "src", srcv, sizeof(srcv)) == ESP_OK
+        && srcv[0] == 'u') followMode = false;  // manual dashboard press
     lastCmdMs = millis();
     applyDrive();
   }
@@ -215,10 +221,27 @@ static esp_err_t status_handler(httpd_req_t *req) {
   char body[160];
   snprintf(body, sizeof(body),
     "{\"cam\":%s,\"camErr\":%d,\"psram\":%s,\"cmd\":\"%c\","
-    "\"F\":%d,\"B\":%d,\"L\":%d,\"R\":%d}",
+    "\"follow\":%s,\"F\":%d,\"B\":%d,\"L\":%d,\"R\":%d}",
     cameraOk ? "true" : "false", cameraErr,
     psramOk ? "true" : "false", currentCmd,
+    followMode ? "true" : "false",
     distF, distB, distL, distR);
+  httpd_resp_set_type(req, "application/json");
+  return httpd_resp_send(req, body, HTTPD_RESP_USE_STRLEN);
+}
+
+// GET /follow?on=1|0  dashboard Follow toggle. The laptop follow
+// script reads "follow" from /status and only drives while it is on.
+static esp_err_t follow_handler(httpd_req_t *req) {
+  char query[64] = {0};
+  if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK) {
+    char val[8] = {0};
+    if (httpd_query_key_value(query, "on", val, sizeof(val)) == ESP_OK)
+      followMode = (val[0] == '1');
+  }
+  char body[32];
+  snprintf(body, sizeof(body), "{\"follow\":%s}",
+           followMode ? "true" : "false");
   httpd_resp_set_type(req, "application/json");
   return httpd_resp_send(req, body, HTTPD_RESP_USE_STRLEN);
 }
@@ -233,95 +256,167 @@ static esp_err_t status_handler(httpd_req_t *req) {
 static const char DASHBOARD_HTML[] = R"HTML(
 <!DOCTYPE html><html><head><meta charset='utf-8'>
 <meta name='viewport' content='width=device-width,initial-scale=1'>
-<title>Mini Tesla Dashboard</title>
+<title>Human Following Robot - Dashboard</title>
 <style>
-*{box-sizing:border-box}body{font-family:Arial,Helvetica,sans-serif;background:#f4f4f4;color:#171a20;margin:0}
-header{display:flex;justify-content:space-between;align-items:center;padding:14px 22px;background:#fff;border-bottom:1px solid #ddd}
-h1{font-size:20px;margin:0}.logo{color:#cc0000;font-weight:bold;margin-right:8px}
-#conn{font-size:14px;color:#888}#dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:#c00;margin-right:6px}
-main{display:grid;grid-template-columns:2fr 1fr;gap:16px;padding:16px;max-width:1200px;margin:auto}
-.card{background:#fff;border:1px solid #ddd;border-radius:8px;overflow:hidden}
-.card h2{font-size:15px;font-weight:normal;margin:0;padding:12px 16px;border-bottom:1px solid #eee}
-.card .body{padding:16px}
-img{width:100%;display:block;background:#111;min-height:200px}
-.drive{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;max-width:320px;margin:auto}
-button{padding:14px 0;font-size:15px;border:1px solid #ccc;border-radius:6px;background:#fff;cursor:pointer;touch-action:none;user-select:none}
-button:active{background:#e8e8e8}.stop{background:#d32f2f;color:#fff;border-color:#d32f2f}
-.fwd{grid-column:2}.lft{grid-column:1}.stp{grid-column:2}.rgt{grid-column:3}.bck{grid-column:2}
-.big{font-size:28px}.danger{color:#c00;font-weight:bold}
-.row{display:grid;grid-template-columns:1fr 1fr;gap:16px}
-input[type=range]{width:100%}
-.test{font-size:13px;padding:8px 12px;margin-right:6px}
-@media(max-width:760px){main{grid-template-columns:1fr}}
+:root{--bg:#f2f4f7;--surface:#fff;--border:#e1e5ec;--text:#171a20;
+--muted:#6e7682;--accent:#2563eb;--on-accent:#fff;--ok:#22c55e;
+--warn:#a16207;--danger:#dc2626;--dark:#171a20;--radius:24px;
+--font:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif}
+*{box-sizing:border-box;font-family:var(--font);margin:0}
+body{background:var(--bg);color:var(--text);padding:20px}
+header{max-width:1200px;margin:0 auto 16px;display:flex;
+justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}
+h1{font-size:22px}.sub{color:var(--muted);font-size:13px;margin-top:2px}
+.grid{max-width:1200px;margin:auto;display:grid;
+grid-template-columns:1.7fr 1fr;gap:16px}
+@media(max-width:860px){.grid{grid-template-columns:1fr}}
+.card{background:var(--surface);border:1px solid var(--border);
+border-radius:var(--radius);padding:20px}
+.card h2{font-size:13px;text-transform:uppercase;letter-spacing:1.5px;
+color:var(--muted);margin-bottom:12px}
+img.cam{width:100%;border-radius:16px;background:#111;display:block;aspect-ratio:4/3;object-fit:cover}
+.chip{display:inline-block;padding:6px 14px;border-radius:999px;
+font-size:13px;font-weight:600;margin-top:12px;margin-right:8px}
+.chip.ok{background:#dcfce7;color:#168039}
+.chip.warn{background:#fef9c3;color:var(--warn)}
+.follow{background:var(--dark);color:#fff;border:none}
+.follow h2{color:#a0a8b4}
+.follow .state{font-size:44px;font-weight:800;color:var(--ok)}
+.follow.off .state{color:#8a93a3}
+.switch{float:right;width:110px;height:56px;border-radius:28px;
+background:#464c58;position:relative;cursor:pointer;transition:background .2s}
+.switch.on{background:var(--ok)}
+.switch::after{content:'';position:absolute;top:6px;left:6px;width:44px;
+height:44px;border-radius:50%;background:#fff;transition:left .2s}
+.switch.on::after{left:60px}
+.follow p{color:#a0a8b4;font-size:14px;margin-top:6px;clear:both}
+.big{font-size:58px;font-weight:800;line-height:1}
+.unit{color:var(--muted);font-size:18px}
+.bar{height:12px;border-radius:6px;background:#e8ecf2;margin-top:14px}
+.bar i{display:block;height:100%;border-radius:6px;background:var(--ok);
+transition:width .3s}
+.srow{display:flex;justify-content:space-between;padding:9px 0;
+border-bottom:1px solid var(--border);font-size:16px}
+.srow:last-child{border:none}
+.srow b{font-size:22px}.danger{color:var(--danger)}
+.pad{display:grid;grid-template-columns:repeat(3,92px);gap:12px}
+.pad button{height:92px;font-size:34px;border:1px solid var(--border);
+border-radius:18px;background:var(--surface);cursor:pointer;
+touch-action:none;user-select:none;color:var(--text)}
+.pad button.go{background:var(--accent);color:var(--on-accent);border:none}
+.pad button:active{transform:scale(.96)}
+input[type=range]{width:100%;accent-color:var(--accent);height:36px}
+.testbtn{padding:14px 22px;border:1px solid var(--border);
+border-radius:16px;background:var(--surface);font-size:16px;
+font-weight:600;cursor:pointer;margin-right:10px;touch-action:none;user-select:none}
+.status{background:#fef9c3;border-color:#fde047}
+.status .main{font-size:24px;font-weight:700}
+.status p{color:var(--muted);font-size:14px;margin-top:6px}
+.col{display:flex;flex-direction:column;gap:16px}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
 </style></head><body>
-<header><h1><span class='logo'>T</span>Mini Tesla Dashboard</h1>
-<div id='conn'><span id='dot'></span><span id='conntext'>Connecting...</span></div></header>
-<main>
-<div>
-<div class='card'><h2>Camera</h2><img src='http://192.168.4.1:81/stream' alt='Camera feed'></div>
-<div class='row' style='margin-top:16px'>
-<div class='card'><h2>Distance ahead</h2><div class='body'><span class='big' id='distF'>--</span> cm</div></div>
-<div class='card'><h2>Sensors (cm)</h2><div class='body' id='sensors'>Back: -- Left: -- Right: --</div></div>
+<header><div><h1>Human Following Robot</h1>
+<div class='sub'>ESP32-CAM car dashboard</div></div>
+<div class='sub' id='conn'>connecting...</div></header>
+<div class='grid'>
+<div class='col'>
+<div class='card'><h2>Camera</h2><img class='cam' id='cam'>
+<span class='chip ok' id='camChip'>Camera</span>
+<span class='chip warn' id='stateChip'>Manual</span></div>
+<div style='display:flex;gap:20px;flex-wrap:wrap'>
+<div class='pad' id='pad'>
+<button data-cmd='G'>&#8598;</button><button data-cmd='F' class='go'>&#8593;</button><button data-cmd='H'>&#8599;</button>
+<button data-cmd='L'>&#8592;</button><button data-cmd='S'>&#9632;</button><button data-cmd='R'>&#8594;</button>
+<button data-cmd='Q'>&#8601;</button><button data-cmd='B'>&#8595;</button><button data-cmd='E'>&#8600;</button>
 </div>
+<div style='flex:1;min-width:220px'>
+<h2 style='font-size:13px;text-transform:uppercase;letter-spacing:1.5px;color:var(--muted)'>Speed <span id='speedval'>200</span></h2>
+<input type='range' id='speed' min='80' max='255' value='200'>
+<h2 style='font-size:13px;text-transform:uppercase;letter-spacing:1.5px;color:var(--muted);margin:14px 0 10px'>Channel test</h2>
+<button class='testbtn' data-cmd='1'>Ch A</button>
+<button class='testbtn' data-cmd='2'>Ch B</button>
+<p style='color:var(--muted);font-size:13px;margin-top:14px'>
+Hold a button or WASD/QE. Release = stop. Manual press cancels follow.</p>
+</div></div></div>
+<div class='col'>
+<div class='card follow off' id='followCard'><h2>Follow mode</h2>
+<div class='switch' id='followSwitch'></div>
+<div class='state' id='followState'>OFF</div>
+<p>Car tracks the locked person (laptop YOLO brain).</p></div>
+<div class='row2'>
+<div class='card'><h2>Ahead</h2><span class='big' id='distF'>--</span>
+<span class='unit'>cm</span><div class='bar'><i id='distBar' style='width:40%'></i></div></div>
+<div class='card'><h2>Sensors</h2>
+<div class='srow'><span>Back</span><b id='sB'>--</b></div>
+<div class='srow'><span>Left</span><b id='sL'>--</b></div>
+<div class='srow'><span>Right</span><b id='sR'>--</b></div></div>
 </div>
-<div>
-<div class='card'><h2>Drive</h2><div class='body'>
-<div class='drive'>
-<button class='fwd' data-cmd='F'>Forward</button>
-<button class='lft' data-cmd='L'>Left</button>
-<button class='stp stop' data-cmd='S'>Stop</button>
-<button class='rgt' data-cmd='R'>Right</button>
-<button class='bck' data-cmd='B'>Back</button>
-</div>
-<p>Speed <span id='speedval'>200</span><input type='range' id='speed' min='80' max='255' value='200'></p>
-<p style='color:#666;font-size:13px'>Hold a button or WASD / arrow keys. Release = stop.</p>
+<div class='card status'><h2>Status</h2>
+<div class='main' id='statusMain'>Manual control</div>
+<p id='statusSub'>cmd S - sensors guarding</p></div>
 </div></div>
-<div class='card' style='margin-top:16px'><h2>Status</h2><div class='body'>
-<div id='camline'>Camera: checking...</div>
-<div id='cmdline' style='margin-top:6px'>Command: S</div>
-<p style='color:#666;font-size:13px'>Person detection runs on the laptop script.</p>
-<p>Pairing test (car lifted):<br>
-<button class='test' data-cmd='1'>Channel A only</button>
-<button class='test' data-cmd='2'>Channel B only</button></p>
-</div></div>
-</div>
-</main>
 <script>
-let timer=null;
-function send(c){const s=document.getElementById('speed').value;
-fetch('/cmd?d='+c+'&s='+(c=='S'?0:s)).catch(()=>{});}
-function start(c){stop();send(c);timer=setInterval(()=>send(c),200);}
-function stop(){if(timer){clearInterval(timer);timer=null;}}
-function release(){stop();send('S');}
-document.querySelectorAll('button[data-cmd]').forEach(b=>{
-const c=b.dataset.cmd;
-b.addEventListener('pointerdown',e=>{e.preventDefault();start(c);});
+window.onerror=function(m,u,l){
+fetch('/sim/clientlog?m='+encodeURIComponent('DASH JS ERROR '+l+': '+m))
+.catch(function(){});};
+var timer=null,followOn=false;
+document.getElementById('cam').src=
+'http://'+location.hostname+':'+(location.port=='8080'?'8080':'81')+'/stream';
+function send(c){var s=document.getElementById('speed').value;
+fetch('/cmd?d='+c+'&s='+(c=='S'?0:s)+'&src=ui').catch(function(){});}
+function start(c){stopT();send(c);
+timer=setInterval(function(){send(c);},200);}
+function stopT(){if(timer){clearInterval(timer);timer=null;}}
+function release(){stopT();send('S');}
+var btns=document.querySelectorAll('button[data-cmd]');
+for(var i=0;i<btns.length;i++){(function(b){
+var c=b.getAttribute('data-cmd');
+b.addEventListener('pointerdown',function(e){e.preventDefault();start(c);});
 b.addEventListener('pointerup',release);
-b.addEventListener('pointerleave',()=>{if(timer)release();});
-b.addEventListener('pointercancel',release);});
-const keys={w:'F',a:'L',s:'B',d:'R',arrowup:'F',arrowleft:'L',arrowdown:'B',arrowright:'R'};
-addEventListener('keydown',e=>{const c=keys[e.key.toLowerCase()];
-if(c&&!e.repeat)start(c);});
-addEventListener('keyup',e=>{if(keys[e.key.toLowerCase()])release();});
-document.getElementById('speed').addEventListener('input',e=>{
-document.getElementById('speedval').textContent=e.target.value;});
+b.addEventListener('pointerleave',function(){if(timer)release();});
+})(btns[i]);}
+var keys={w:'F',a:'L',s:'B',d:'R',q:'Q',e:'E'};
+window.addEventListener('keydown',function(ev){
+var c=keys[ev.key.toLowerCase()];if(c&&!ev.repeat)start(c);});
+window.addEventListener('keyup',function(ev){
+if(keys[ev.key.toLowerCase()])release();});
+document.getElementById('speed').addEventListener('input',function(ev){
+document.getElementById('speedval').textContent=ev.target.value;});
+function setFollow(on){followOn=on;
+document.getElementById('followSwitch').className='switch'+(on?' on':'');
+document.getElementById('followCard').className='card follow'+(on?'':' off');
+document.getElementById('followState').textContent=on?'ON':'OFF';
+document.getElementById('stateChip').textContent=on?'Following':'Manual';
+document.getElementById('statusMain').textContent=
+on?'Following person':'Manual control';}
+document.getElementById('followSwitch').onclick=function(){
+var on=!followOn;setFollow(on);
+fetch('/follow?on='+(on?1:0)).catch(function(){
+fetch('/sim/follow?on='+(on?1:0)).catch(function(){});});};
 function fmt(v){return v>=999?'--':v;}
-setInterval(()=>{fetch('/status').then(r=>r.json()).then(j=>{
-document.getElementById('dot').style.background='#2a6';
-document.getElementById('conntext').textContent='Connected';
-const f=document.getElementById('distF');
-f.textContent=fmt(j.F);f.className='big'+(j.F<15?' danger':'');
-document.getElementById('sensors').innerHTML=
-'Back: <span class="'+(j.B<15?'danger':'')+'">'+fmt(j.B)+'</span> Left: '+
-fmt(j.L)+' Right: '+fmt(j.R);
-document.getElementById('camline').textContent=j.cam?
-'Camera: OK (PSRAM '+(j.psram?'found':'NOT found')+')':
-'Camera: FAILED, init code '+j.camErr+' - report this, do not rewire blindly';
-document.getElementById('cmdline').textContent='Command: '+j.cmd;
-}).catch(()=>{
-document.getElementById('dot').style.background='#c00';
-document.getElementById('conntext').textContent='Backend not connected';});},500);
+setInterval(function(){
+fetch('/status').then(function(r){return r.json();}).then(function(j){
+document.getElementById('conn').textContent='connected';
+var f=document.getElementById('distF');f.textContent=fmt(j.F);
+f.className='big'+(j.F<15?' danger':'');
+document.getElementById('distBar').style.width=
+Math.min(100,j.F/3)+'%';
+document.getElementById('distBar').style.background=
+j.F<15?'var(--danger)':(j.F<40?'#eab308':'var(--ok)');
+document.getElementById('sB').textContent=fmt(j.B);
+document.getElementById('sL').textContent=fmt(j.L);
+document.getElementById('sR').textContent=fmt(j.R);
+document.getElementById('sR').className=j.R<15?'danger':'';
+document.getElementById('camChip').textContent=
+j.cam?'Camera OK':'Camera error';
+document.getElementById('statusSub').textContent=
+'cmd '+j.cmd+' - sensors guarding';
+if(typeof j.follow!=='undefined'&&j.follow!==followOn)setFollow(j.follow);
+}).catch(function(){
+document.getElementById('conn').textContent='no link';});
+},500);
 </script></body></html>
+
 )HTML";
 
 static esp_err_t root_handler(httpd_req_t *req) {
@@ -339,9 +434,11 @@ void startServer() {
   httpd_uri_t root = {"/", HTTP_GET, root_handler, NULL};
   httpd_uri_t cmd = {"/cmd", HTTP_GET, cmd_handler, NULL};
   httpd_uri_t status = {"/status", HTTP_GET, status_handler, NULL};
+  httpd_uri_t follow = {"/follow", HTTP_GET, follow_handler, NULL};
   httpd_register_uri_handler(server, &root);
   httpd_register_uri_handler(server, &cmd);
   httpd_register_uri_handler(server, &status);
+  httpd_register_uri_handler(server, &follow);
 
   // Server 2 (port 81): video stream only. Its handler loops forever,
   // so it gets its own server task and can never block drive commands.

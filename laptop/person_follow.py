@@ -419,6 +419,7 @@ class SensorPoller:
     def __init__(self, car_url):
         import threading
         self.distances = None     # dict F/B/L/R or None if unreachable
+        self.follow = None        # dashboard Follow toggle, None=unknown
         self._stop = False
         self._thread = threading.Thread(target=self._run, args=(car_url,),
                                         daemon=True)
@@ -437,6 +438,7 @@ class SensorPoller:
                     history[k] = (history[k] + [d.get(k, 999)])[-3:]
                     out[k] = sorted(history[k])[len(history[k]) // 2]
                 self.distances = out
+                self.follow = d.get("follow")
             except Exception:
                 self.distances = None
             time.sleep(0.2)       # 5 Hz is plenty for following
@@ -490,6 +492,8 @@ def main() -> None:
     ap.add_argument("--snapshots", action="store_true",
                     help="save key-moment snapshots (acquired/lost/"
                          "obstacle/watched object) to snapshots/")
+    ap.add_argument("--ignore-toggle", action="store_true",
+                    help="drive even when dashboard Follow toggle is off")
     ap.add_argument("--enhance", action="store_true",
                     help="brighten dark frames (gamma + CLAHE) before "
                          "detection")
@@ -698,6 +702,10 @@ def main() -> None:
             writer.write(frame)
         if cmd in ("L", "R") and chosen is not None:
             speed = pd.speed(last_offset or 0.0)
+        if sensors.follow is False and not args.ignore_toggle:
+            cmd, speed = "S", 0
+            cv2.putText(frame, "FOLLOW OFF (dashboard toggle)", (20, 235),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.9, (0, 0, 255), 2)
         cv2.putText(frame, state, (w - 150, 40),
                     cv2.FONT_HERSHEY_SIMPLEX, 1.0, (255, 255, 0), 2)
         # Smoothing: a new direction must repeat once before it replaces

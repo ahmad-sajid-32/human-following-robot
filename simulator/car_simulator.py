@@ -60,6 +60,7 @@ class Car:
         self.chan_a = self.chan_b = 0
         self.auto_walk = False
         self.follow = False       # built-in follow-the-person mode
+        self.dash_follow = False  # dashboard Follow toggle (laptop brain)
         self.walk_target = (450.0, 120.0)
         self.events = []
         self.actions = []   # debug: last control hits
@@ -77,13 +78,16 @@ class Car:
         if c == "2":
             return 0, s
         if self.pairing == "FRONT_REAR":
-            table = {"F": (s, s), "G": (s, s), "H": (s, s), "B": (-s, -s)}
+            table = {"F": (s, s), "G": (s, s), "H": (s, s), "B": (-s, -s),
+                     "Q": (-s, -s), "E": (-s, -s)}
         elif self.pairing == "DIAGONAL":
             table = {"F": (s, s), "B": (-s, -s), "L": (-s, s),
-                     "G": (-s, s), "R": (s, -s), "H": (s, -s)}
-        else:  # LEFT_RIGHT tank steering
+                     "G": (-s, s), "R": (s, -s), "H": (s, -s),
+                     "Q": (-s, -s), "E": (-s, -s)}
+        else:  # LEFT_RIGHT tank steering; G/H forward arcs, Q/E reverse arcs
             table = {"F": (s, s), "B": (-s, -s), "L": (-s, s),
-                     "R": (s, -s), "G": (s // 2, s), "H": (s, s // 2)}
+                     "R": (s, -s), "G": (s // 2, s), "H": (s, s // 2),
+                     "Q": (-(s // 2), -s), "E": (-s, -(s // 2))}
         return table.get(c, (0, 0))
 
     def ray(self, angle):
@@ -253,7 +257,7 @@ class Car:
                                                 self.person_y)
 
 
-VERSION = "v13"
+VERSION = "v14"
 CAR = Car()
 USE_WEBCAM = False
 
@@ -393,7 +397,7 @@ button.on{background:var(--accent);color:var(--on-accent);
 a{color:var(--info)}
 </style></head><body>
 <header><div><h1>Human Following Robot — Simulator</h1>
-<div class='sub'>ESP32-CAM · L298N · 4× HC-SR04 · laptop YOLO brain · v13 ·
+<div class='sub'>ESP32-CAM · L298N · 4× HC-SR04 · laptop YOLO brain · v14 ·
 <a href='/dashboard' target='_blank'>car dashboard</a></div></div>
 <div class='pill wait' id='statePill'>● WAIT</div></header>
 <div class='grid'>
@@ -421,7 +425,10 @@ a{color:var(--info)}
 <div class='pad'>
 <button data-cmd='G'>↖</button><button data-cmd='F' class='go'>↑</button><button data-cmd='H'>↗</button>
 <button data-cmd='L'>←</button><button data-cmd='S'>■</button><button data-cmd='R'>→</button>
-<button data-cmd='1'>Ch A</button><button data-cmd='B'>↓</button><button data-cmd='2'>Ch B</button>
+<button data-cmd='Q'>↙</button><button data-cmd='B'>↓</button><button data-cmd='E'>↘</button>
+</div></div>
+<div class='card'><h2>Channel test</h2><div class='row' style='margin:0'>
+<button data-cmd='1'>Ch A only</button><button data-cmd='2'>Ch B only</button>
 </div></div>
 <div class='card'><h2>Event log</h2><div class='log' id='events'></div></div>
 </div></div>
@@ -546,68 +553,11 @@ setInterval(function(){
 DASHBOARD_PAGE = SIM_PAGE  # replaced below from firmware-style template
 
 
+DASHBOARD_D = "<!DOCTYPE html><html><head><meta charset='utf-8'>\n<meta name='viewport' content='width=device-width,initial-scale=1'>\n<title>Human Following Robot - Dashboard</title>\n<style>\n:root{--bg:#f2f4f7;--surface:#fff;--border:#e1e5ec;--text:#171a20;\n--muted:#6e7682;--accent:#2563eb;--on-accent:#fff;--ok:#22c55e;\n--warn:#a16207;--danger:#dc2626;--dark:#171a20;--radius:24px;\n--font:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif}\n*{box-sizing:border-box;font-family:var(--font);margin:0}\nbody{background:var(--bg);color:var(--text);padding:20px}\nheader{max-width:1200px;margin:0 auto 16px;display:flex;\njustify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}\nh1{font-size:22px}.sub{color:var(--muted);font-size:13px;margin-top:2px}\n.grid{max-width:1200px;margin:auto;display:grid;\ngrid-template-columns:1.7fr 1fr;gap:16px}\n@media(max-width:860px){.grid{grid-template-columns:1fr}}\n.card{background:var(--surface);border:1px solid var(--border);\nborder-radius:var(--radius);padding:20px}\n.card h2{font-size:13px;text-transform:uppercase;letter-spacing:1.5px;\ncolor:var(--muted);margin-bottom:12px}\nimg.cam{width:100%;border-radius:16px;background:#111;display:block;aspect-ratio:4/3;object-fit:cover}\n.chip{display:inline-block;padding:6px 14px;border-radius:999px;\nfont-size:13px;font-weight:600;margin-top:12px;margin-right:8px}\n.chip.ok{background:#dcfce7;color:#168039}\n.chip.warn{background:#fef9c3;color:var(--warn)}\n.follow{background:var(--dark);color:#fff;border:none}\n.follow h2{color:#a0a8b4}\n.follow .state{font-size:44px;font-weight:800;color:var(--ok)}\n.follow.off .state{color:#8a93a3}\n.switch{float:right;width:110px;height:56px;border-radius:28px;\nbackground:#464c58;position:relative;cursor:pointer;transition:background .2s}\n.switch.on{background:var(--ok)}\n.switch::after{content:'';position:absolute;top:6px;left:6px;width:44px;\nheight:44px;border-radius:50%;background:#fff;transition:left .2s}\n.switch.on::after{left:60px}\n.follow p{color:#a0a8b4;font-size:14px;margin-top:6px;clear:both}\n.big{font-size:58px;font-weight:800;line-height:1}\n.unit{color:var(--muted);font-size:18px}\n.bar{height:12px;border-radius:6px;background:#e8ecf2;margin-top:14px}\n.bar i{display:block;height:100%;border-radius:6px;background:var(--ok);\ntransition:width .3s}\n.srow{display:flex;justify-content:space-between;padding:9px 0;\nborder-bottom:1px solid var(--border);font-size:16px}\n.srow:last-child{border:none}\n.srow b{font-size:22px}.danger{color:var(--danger)}\n.pad{display:grid;grid-template-columns:repeat(3,92px);gap:12px}\n.pad button{height:92px;font-size:34px;border:1px solid var(--border);\nborder-radius:18px;background:var(--surface);cursor:pointer;\ntouch-action:none;user-select:none;color:var(--text)}\n.pad button.go{background:var(--accent);color:var(--on-accent);border:none}\n.pad button:active{transform:scale(.96)}\ninput[type=range]{width:100%;accent-color:var(--accent);height:36px}\n.testbtn{padding:14px 22px;border:1px solid var(--border);\nborder-radius:16px;background:var(--surface);font-size:16px;\nfont-weight:600;cursor:pointer;margin-right:10px;touch-action:none;user-select:none}\n.status{background:#fef9c3;border-color:#fde047}\n.status .main{font-size:24px;font-weight:700}\n.status p{color:var(--muted);font-size:14px;margin-top:6px}\n.col{display:flex;flex-direction:column;gap:16px}\n.row2{display:grid;grid-template-columns:1fr 1fr;gap:16px}\n</style></head><body>\n<header><div><h1>Human Following Robot</h1>\n<div class='sub'>ESP32-CAM car dashboard</div></div>\n<div class='sub' id='conn'>connecting...</div></header>\n<div class='grid'>\n<div class='col'>\n<div class='card'><h2>Camera</h2><img class='cam' id='cam'>\n<span class='chip ok' id='camChip'>Camera</span>\n<span class='chip warn' id='stateChip'>Manual</span></div>\n<div style='display:flex;gap:20px;flex-wrap:wrap'>\n<div class='pad' id='pad'>\n<button data-cmd='G'>&#8598;</button><button data-cmd='F' class='go'>&#8593;</button><button data-cmd='H'>&#8599;</button>\n<button data-cmd='L'>&#8592;</button><button data-cmd='S'>&#9632;</button><button data-cmd='R'>&#8594;</button>\n<button data-cmd='Q'>&#8601;</button><button data-cmd='B'>&#8595;</button><button data-cmd='E'>&#8600;</button>\n</div>\n<div style='flex:1;min-width:220px'>\n<h2 style='font-size:13px;text-transform:uppercase;letter-spacing:1.5px;color:var(--muted)'>Speed <span id='speedval'>200</span></h2>\n<input type='range' id='speed' min='80' max='255' value='200'>\n<h2 style='font-size:13px;text-transform:uppercase;letter-spacing:1.5px;color:var(--muted);margin:14px 0 10px'>Channel test</h2>\n<button class='testbtn' data-cmd='1'>Ch A</button>\n<button class='testbtn' data-cmd='2'>Ch B</button>\n<p style='color:var(--muted);font-size:13px;margin-top:14px'>\nHold a button or WASD/QE. Release = stop. Manual press cancels follow.</p>\n</div></div></div>\n<div class='col'>\n<div class='card follow off' id='followCard'><h2>Follow mode</h2>\n<div class='switch' id='followSwitch'></div>\n<div class='state' id='followState'>OFF</div>\n<p>Car tracks the locked person (laptop YOLO brain).</p></div>\n<div class='row2'>\n<div class='card'><h2>Ahead</h2><span class='big' id='distF'>--</span>\n<span class='unit'>cm</span><div class='bar'><i id='distBar' style='width:40%'></i></div></div>\n<div class='card'><h2>Sensors</h2>\n<div class='srow'><span>Back</span><b id='sB'>--</b></div>\n<div class='srow'><span>Left</span><b id='sL'>--</b></div>\n<div class='srow'><span>Right</span><b id='sR'>--</b></div></div>\n</div>\n<div class='card status'><h2>Status</h2>\n<div class='main' id='statusMain'>Manual control</div>\n<p id='statusSub'>cmd S - sensors guarding</p></div>\n</div></div>\n<script>\nwindow.onerror=function(m,u,l){\nfetch('/sim/clientlog?m='+encodeURIComponent('DASH JS ERROR '+l+': '+m))\n.catch(function(){});};\nvar timer=null,followOn=false;\ndocument.getElementById('cam').src=\n'http://'+location.hostname+':'+(location.port=='8080'?'8080':'81')+'/stream';\nfunction send(c){var s=document.getElementById('speed').value;\nfetch('/cmd?d='+c+'&s='+(c=='S'?0:s)+'&src=ui').catch(function(){});}\nfunction start(c){stopT();send(c);\ntimer=setInterval(function(){send(c);},200);}\nfunction stopT(){if(timer){clearInterval(timer);timer=null;}}\nfunction release(){stopT();send('S');}\nvar btns=document.querySelectorAll('button[data-cmd]');\nfor(var i=0;i<btns.length;i++){(function(b){\nvar c=b.getAttribute('data-cmd');\nb.addEventListener('pointerdown',function(e){e.preventDefault();start(c);});\nb.addEventListener('pointerup',release);\nb.addEventListener('pointerleave',function(){if(timer)release();});\n})(btns[i]);}\nvar keys={w:'F',a:'L',s:'B',d:'R',q:'Q',e:'E'};\nwindow.addEventListener('keydown',function(ev){\nvar c=keys[ev.key.toLowerCase()];if(c&&!ev.repeat)start(c);});\nwindow.addEventListener('keyup',function(ev){\nif(keys[ev.key.toLowerCase()])release();});\ndocument.getElementById('speed').addEventListener('input',function(ev){\ndocument.getElementById('speedval').textContent=ev.target.value;});\nfunction setFollow(on){followOn=on;\ndocument.getElementById('followSwitch').className='switch'+(on?' on':'');\ndocument.getElementById('followCard').className='card follow'+(on?'':' off');\ndocument.getElementById('followState').textContent=on?'ON':'OFF';\ndocument.getElementById('stateChip').textContent=on?'Following':'Manual';\ndocument.getElementById('statusMain').textContent=\non?'Following person':'Manual control';}\ndocument.getElementById('followSwitch').onclick=function(){\nvar on=!followOn;setFollow(on);\nfetch('/follow?on='+(on?1:0)).catch(function(){\nfetch('/sim/follow?on='+(on?1:0)).catch(function(){});});};\nfunction fmt(v){return v>=999?'--':v;}\nsetInterval(function(){\nfetch('/status').then(function(r){return r.json();}).then(function(j){\ndocument.getElementById('conn').textContent='connected';\nvar f=document.getElementById('distF');f.textContent=fmt(j.F);\nf.className='big'+(j.F<15?' danger':'');\ndocument.getElementById('distBar').style.width=\nMath.min(100,j.F/3)+'%';\ndocument.getElementById('distBar').style.background=\nj.F<15?'var(--danger)':(j.F<40?'#eab308':'var(--ok)');\ndocument.getElementById('sB').textContent=fmt(j.B);\ndocument.getElementById('sL').textContent=fmt(j.L);\ndocument.getElementById('sR').textContent=fmt(j.R);\ndocument.getElementById('sR').className=j.R<15?'danger':'';\ndocument.getElementById('camChip').textContent=\nj.cam?'Camera OK':'Camera error';\ndocument.getElementById('statusSub').textContent=\n'cmd '+j.cmd+' - sensors guarding';\nif(typeof j.follow!=='undefined'&&j.follow!==followOn)setFollow(j.follow);\n}).catch(function(){\ndocument.getElementById('conn').textContent='no link';});\n},500);\n</script></body></html>\n"
+
+
 def dashboard_page():
-    # Same layout as the car dashboard, relative URLs for the simulator.
-    return """<!DOCTYPE html><html><head><meta charset='utf-8'>
-<meta name='viewport' content='width=device-width,initial-scale=1'>
-<title>Mini Tesla Dashboard (Simulator)</title>
-<style>*{box-sizing:border-box}body{font-family:Arial;background:#f4f4f4;color:#171a20;margin:0}
-header{display:flex;justify-content:space-between;padding:14px 22px;background:#fff;border-bottom:1px solid #ddd}
-h1{font-size:20px;margin:0}.logo{color:#c00;font-weight:bold;margin-right:8px}
-main{display:grid;grid-template-columns:2fr 1fr;gap:16px;padding:16px;max-width:1200px;margin:auto}
-.card{background:#fff;border:1px solid #ddd;border-radius:8px;overflow:hidden}
-.card h2{font-size:15px;font-weight:normal;margin:0;padding:12px 16px;border-bottom:1px solid #eee}
-.body{padding:16px}img{width:100%;display:block;background:#111}
-.drive{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;max-width:320px;margin:auto}
-button{padding:14px 0;font-size:15px;border:1px solid #ccc;border-radius:6px;background:#fff;cursor:pointer;touch-action:none;user-select:none}
-.stop{background:#d32f2f;color:#fff}.fwd{grid-column:2}.bck{grid-column:2}.lft{grid-column:1}.stp{grid-column:2}.rgt{grid-column:3}
-.big{font-size:28px}.danger{color:#c00;font-weight:bold}
-@media(max-width:760px){main{grid-template-columns:1fr}}</style></head><body>
-<header><h1><span class='logo'>T</span>Mini Tesla Dashboard</h1><div id='conn'>Simulator</div></header>
-<main><div>
-<div class='card'><h2>Camera</h2><img src='/stream'></div>
-<div class='card' style='margin-top:16px'><h2>Distance ahead</h2>
-<div class='body'><span class='big' id='distF'>--</span> cm
-&nbsp; <span id='sensors'></span></div></div></div>
-<div><div class='card'><h2>Drive</h2><div class='body'><div class='drive'>
-<button class='fwd' data-cmd='F'>Forward</button><button class='lft' data-cmd='L'>Left</button>
-<button class='stp stop' data-cmd='S'>Stop</button><button class='rgt' data-cmd='R'>Right</button>
-<button class='bck' data-cmd='B'>Back</button></div>
-<p>Speed <span id='speedval'>200</span>
-<input type='range' id='speed' min='80' max='255' value='200' style='width:100%'></p>
-<p style='color:#666;font-size:13px'>Hold a button or WASD. Release = stop.</p>
-</div></div>
-<div class='card' style='margin-top:16px'><h2>Status</h2><div class='body'>
-<div id='camline'></div><div id='cmdline'></div>
-<p>Pairing test:<br><button data-cmd='1'>Channel A only</button>
-<button data-cmd='2'>Channel B only</button></p></div></div></div></main>
-<script>
-let timer=null;
-function send(c){const s=document.getElementById('speed').value;
-fetch('/cmd?d='+c+'&s='+(c=='S'?0:s)).catch(()=>{});}
-function start(c){stop();send(c);timer=setInterval(()=>send(c),200);}
-function stop(){if(timer){clearInterval(timer);timer=null;}}
-function release(){stop();send('S');}
-document.querySelectorAll('button[data-cmd]').forEach(b=>{const c=b.dataset.cmd;
-b.addEventListener('pointerdown',e=>{e.preventDefault();start(c);});
-b.addEventListener('pointerup',release);
-b.addEventListener('pointerleave',()=>{if(timer)release();});});
-const keys={w:'F',a:'L',s:'B',d:'R'};
-addEventListener('keydown',e=>{const c=keys[e.key.toLowerCase()];
-if(c&&!e.repeat)start(c);});
-addEventListener('keyup',e=>{if(keys[e.key.toLowerCase()])release();});
-document.getElementById('speed').addEventListener('input',e=>
-document.getElementById('speedval').textContent=e.target.value);
-function fmt(v){return v>=999?'--':v;}
-setInterval(()=>fetch('/status').then(r=>r.json()).then(j=>{
-const f=document.getElementById('distF');f.textContent=fmt(j.F);
-f.className='big'+(j.F<15?' danger':'');
-document.getElementById('sensors').textContent=
-'Back '+fmt(j.B)+' Left '+fmt(j.L)+' Right '+fmt(j.R)+' cm';
-document.getElementById('camline').textContent='Camera: OK (simulator)';
-document.getElementById('cmdline').textContent='Command: '+j.cmd;
-}).catch(()=>{}),500);
-</script></body></html>"""
+    return DASHBOARD_D
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -636,8 +586,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send_body(dashboard_page())
         elif u.path == "/cmd":
             with CAR.lock:
-                if CAR.follow:
+                if q.get("src") == "ui" and (CAR.follow or CAR.dash_follow):
                     CAR.follow = False
+                    CAR.dash_follow = False
                     CAR.log("follow mode off (manual command)")
                 if q.get("d"):
                     CAR.cmd = q["d"][0]
@@ -653,7 +604,7 @@ class Handler(BaseHTTPRequestHandler):
             f, b, l, r = CAR.distances()
             self.send_body(json.dumps(
                 {"cam": True, "camErr": 0, "psram": True, "cmd": CAR.cmd,
-                 "follow": CAR.follow, "actions": CAR.actions,
+                 "follow": CAR.dash_follow, "actions": CAR.actions,
                          "F": f, "B": b, "L": l, "R": r}), "application/json")
         elif u.path == "/sim/state":
             f, b, l, r = CAR.distances()
@@ -682,6 +633,12 @@ class Handler(BaseHTTPRequestHandler):
             with CAR.lock:
                 CAR.auto_walk = q.get("on") == "1"
                 CAR.log("person auto-walk " + ("on" if CAR.auto_walk else "off"))
+            self.send_body("{}")
+        elif u.path == "/follow":
+            with CAR.lock:
+                CAR.dash_follow = q.get("on") == "1"
+                CAR.log("dashboard follow toggle " +
+                        ("ON" if CAR.dash_follow else "off"))
             self.send_body("{}")
         elif u.path == "/sim/clientlog":
             print(f"[browser] {q.get('m', '')}", flush=True)
