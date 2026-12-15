@@ -654,6 +654,42 @@ def enhance(frame):
     return cv2.cvtColor(lab, cv2.COLOR_LAB2BGR)
 
 
+def draw_hud(frame, state, cmd, speed, reason, distances, fps, follow_off):
+    """Minimal dark HUD (Option C): state pill top-left, fps pill
+    top-right, one bottom bar with command, reason and sensors."""
+    import cv2
+    h, w = frame.shape[:2]
+    dark = (18, 14, 12)
+    white = (255, 255, 255)
+    amber = (102, 209, 255)
+    blue = (255, 200, 160)
+    green = (120, 230, 60)
+    red = (60, 60, 235)
+    overlay = frame.copy()
+    label = "FOLLOW OFF" if follow_off else state
+    (tw, _), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.7, 2)
+    cv2.rectangle(overlay, (16, 16), (86 + tw, 64), dark, -1)
+    cv2.rectangle(overlay, (w - 150, 16), (w - 16, 64), dark, -1)
+    cv2.rectangle(overlay, (16, h - 76), (w - 16, h - 16), dark, -1)
+    cv2.addWeighted(overlay, 0.78, frame, 0.22, 0, frame)
+    cv2.circle(frame, (42, 40), 8, red if follow_off else green, -1)
+    cv2.putText(frame, label, (60, 48), cv2.FONT_HERSHEY_SIMPLEX, 0.7,
+                white, 2)
+    cv2.putText(frame, f"{fps:.0f} fps", (w - 128, 48),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.7, white, 2)
+    cv2.putText(frame, f"{cmd} {speed}", (34, h - 34),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.95, amber, 2)
+    cv2.putText(frame, reason[:44], (170, h - 38),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.65, (238, 233, 230), 2)
+    if distances:
+        d = distances
+        txt = f"F{d['F']}  B{d['B']}  L{d['L']}  R{d['R']}"
+        (tw, _), _ = cv2.getTextSize(txt, cv2.FONT_HERSHEY_SIMPLEX, 0.65, 2)
+        cv2.putText(frame, txt, (w - 34 - tw, h - 38),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.65, blue, 2)
+
+
+
 def main() -> None:
     global CAR, STREAM_URL
     ap = argparse.ArgumentParser(description="Human Following Robot - laptop brain")
