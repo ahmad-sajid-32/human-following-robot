@@ -83,8 +83,13 @@ class Car:
         self.trail = []
 
     def log(self, msg):
-        if self.events and self.events[0].endswith(msg):
-            return  # no consecutive duplicates (watchdog spam)
+        # No consecutive duplicates of the same event type, ignoring
+        # numbers (safety block distances change every tick).
+        import re
+        key = re.sub(r"[0-9]+", "#", msg)
+        if self.events and re.sub(r"[0-9]+", "#",
+                                   self.events[0][9:]) == key:
+            return
         stamp = time.strftime("%H:%M:%S")
         self.events = ([f"{stamp} {msg}"] + self.events)[:30]
 
@@ -419,7 +424,7 @@ class Car:
                                       self.person2_y + dy / d * step)
 
 
-VERSION = "v36"
+VERSION = "v37"
 logging.basicConfig(level=logging.INFO,
                     format="%(asctime)s | %(levelname)-5s | %(name)s | %(message)s",
                     datefmt="%H:%M:%S")
@@ -645,7 +650,7 @@ button.on{background:var(--accent);color:var(--on-accent);
 a{color:var(--info)}
 </style></head><body>
 <header><div><h1>Human Following Robot — Simulator</h1>
-<div class='sub'>ESP32-CAM · L298N · 4× HC-SR04 · laptop YOLO brain · v36 ·
+<div class='sub'>ESP32-CAM · L298N · 4× HC-SR04 · laptop YOLO brain · v37 ·
 <a href='/dashboard' target='_blank'>car dashboard</a></div></div>
 <div class='pill wait' id='statePill'>● WAIT</div></header>
 <div class='grid'>
