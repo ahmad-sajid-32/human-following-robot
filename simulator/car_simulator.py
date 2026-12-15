@@ -62,6 +62,7 @@ class Car:
         self.follow = False       # built-in follow-the-person mode
         self.walk_target = (450.0, 120.0)
         self.events = []
+        self.actions = []   # debug: last control hits
         self.trail = []
 
     def log(self, msg):
@@ -398,14 +399,20 @@ if(st&&Math.hypot(x-st.person[0],y-st.person[1])<34)drag=true;};
 cv.onpointermove=e=>{if(!drag)return;const[x,y]=pos(e);
 fetch('/sim/person?x='+x+'&y='+y);};
 addEventListener('pointerup',()=>drag=false);
-function send(c){fetch('/cmd?d='+c+'&s='+(c=='S'?0:210)).catch(()=>{});}
+function send(c){debugLog('press '+c+' -> /cmd');
+fetch('/cmd?d='+c+'&s='+(c=='S'?0:210))
+.then(r=>r.json()).then(j=>debugLog('  server cmd='+j.cmd))
+.catch(e=>debugLog('  FETCH FAILED '+e));}
+function debugLog(m){const el=document.getElementById('events');
+if(el)el.textContent=m+'\n'+el.textContent.split('\n').slice(0,7).join('\n');
+console.log('[sim]',m);}
 document.querySelectorAll('button[data-cmd]').forEach(b=>{const c=b.dataset.cmd;
 b.addEventListener('pointerdown',e=>{e.preventDefault();send(c);
 timer=setInterval(()=>send(c),200);});
 const rel=()=>{if(timer){clearInterval(timer);timer=null;send('S');}};
 b.addEventListener('pointerup',rel);b.addEventListener('pointerleave',rel);});
-document.getElementById('followBtn').onclick=()=>
-fetch('/sim/follow?on='+(st&&st.follow?0:1));
+document.getElementById('followBtn').onclick=()=>{debugLog('press FOLLOW');
+fetch('/sim/follow?on='+(st&&st.follow?0:1));};
 document.getElementById('walk').onclick=()=>
 fetch('/sim/autowalk?on='+(st&&st.autoWalk?0:1));
 document.getElementById('reset').onclick=()=>fetch('/sim/reset');
@@ -544,6 +551,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         u = urlparse(self.path)
+        if u.path.startswith(("/cmd", "/sim/")) and u.path != "/sim/state":
+            stamp = time.strftime("%H:%M:%S")
+            CAR.actions = ([f"{stamp} {self.path}"] + CAR.actions)[:10]
+            print(f"[control] {self.path}", flush=True)
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         if u.path == "/":
             self.send_body(SIM_PAGE)
@@ -561,13 +572,15 @@ class Handler(BaseHTTPRequestHandler):
                 CAR.last_cmd = time.time()
             f, b, l, r = CAR.distances()
             self.send_body(json.dumps(
-                {"cmd": CAR.cmd, "follow": CAR.follow, "F": f, "B": b, "L": l, "R": r}),
+                {"cmd": CAR.cmd, "follow": CAR.follow, "actions": CAR.actions,
+                         "F": f, "B": b, "L": l, "R": r}),
                 "application/json")
         elif u.path == "/status":
             f, b, l, r = CAR.distances()
             self.send_body(json.dumps(
                 {"cam": True, "camErr": 0, "psram": True, "cmd": CAR.cmd,
-                 "follow": CAR.follow, "F": f, "B": b, "L": l, "R": r}), "application/json")
+                 "follow": CAR.follow, "actions": CAR.actions,
+                         "F": f, "B": b, "L": l, "R": r}), "application/json")
         elif u.path == "/sim/state":
             f, b, l, r = CAR.distances()
             with CAR.lock:
@@ -577,7 +590,8 @@ class Handler(BaseHTTPRequestHandler):
                          "blocked": CAR.blocked, "pairing": CAR.pairing,
                          "person": [CAR.person_x, CAR.person_y],
                          "obstacles": OBSTACLES, "events": CAR.events, "trail": CAR.trail, "autoWalk": CAR.auto_walk,
-                         "follow": CAR.follow, "F": f, "B": b, "L": l, "R": r}
+                         "follow": CAR.follow, "actions": CAR.actions,
+                         "F": f, "B": b, "L": l, "R": r}
             self.send_body(json.dumps(state), "application/json")
         elif u.path == "/sim/person":
             with CAR.lock:
