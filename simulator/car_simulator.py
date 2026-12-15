@@ -209,7 +209,7 @@ class Car:
                     self.person_y += dy / d * step
 
 
-VERSION = "sim-v7-es5"
+VERSION = "sim-v8-fixed"
 CAR = Car()
 USE_WEBCAM = False
 
@@ -349,7 +349,7 @@ button.on{background:var(--accent);color:var(--on-accent);
 a{color:var(--info)}
 </style></head><body>
 <header><div><h1>Human Following Robot — Simulator</h1>
-<div class='sub'>ESP32-CAM · L298N · 4× HC-SR04 · laptop YOLO brain · sim-v7-es5 ·
+<div class='sub'>ESP32-CAM · L298N · 4× HC-SR04 · laptop YOLO brain · sim-v8-fixed ·
 <a href='/dashboard' target='_blank'>car dashboard</a></div></div>
 <div class='pill wait' id='statePill'>● WAIT</div></header>
 <div class='grid'>
@@ -380,6 +380,8 @@ a{color:var(--info)}
 </div></div>
 <script>
 window.onerror=function(msg,url,line){
+  fetch('/sim/clientlog?m='+encodeURIComponent(
+    'JS ERROR line '+line+': '+msg));
   var el=document.getElementById('events');
   if(el)el.textContent='JS ERROR line '+line+': '+msg;
   var p=document.getElementById('statePill');
@@ -392,7 +394,8 @@ var st={x:150,y:225,heading:0,cmd:'S',speed:0,chanA:0,chanB:0,blocked:false,
 pairing:'FRONT_REAR',person:[380,225],obstacles:[[430,60,90,60],[80,320,80,80]],
 events:['script alive, waiting for state...'],trail:[],autoWalk:false,
 follow:false,F:999,B:999,L:999,R:999};
-function debugLog(m){localLog.unshift(m);localLog.splice(4);}
+function debugLog(m){localLog.unshift(m);localLog.splice(4);
+  fetch('/sim/clientlog?m='+encodeURIComponent(m));}
 function send(c){debugLog('press '+c);
   fetch('/cmd?d='+c+'&s='+(c=='S'?0:210)).then(function(r){return r.json();})
   .then(function(j){debugLog('server cmd='+j.cmd);})
@@ -474,7 +477,7 @@ function draw(){
     pairBtns[j].className=
       pairBtns[j].getAttribute('data-p')==st.pairing?'on':'';
   document.getElementById('events').textContent=
-    localLog.concat(st.events).join('\n');
+    localLog.concat(st.events).join(String.fromCharCode(10));
   var w=document.getElementById('walk');
   w.textContent='Person auto-walk: '+(st.autoWalk?'on':'off');
   w.className=st.autoWalk?'on':'';
@@ -627,6 +630,9 @@ class Handler(BaseHTTPRequestHandler):
             with CAR.lock:
                 CAR.auto_walk = q.get("on") == "1"
                 CAR.log("person auto-walk " + ("on" if CAR.auto_walk else "off"))
+            self.send_body("{}")
+        elif u.path == "/sim/clientlog":
+            print(f"[browser] {q.get('m', '')}", flush=True)
             self.send_body("{}")
         elif u.path == "/sim/follow":
             with CAR.lock:
