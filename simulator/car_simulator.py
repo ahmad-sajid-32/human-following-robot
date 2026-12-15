@@ -657,7 +657,7 @@ def main():
     args = ap.parse_args()
     USE_WEBCAM = args.webcam
     threading.Thread(target=physics_loop, daemon=True).start()
-    print(f"Simulator:  http://127.0.0.1:{args.port}/")
+    print(f"Simulator:  http://127.0.0.1:{args.port}/  [{VERSION}]")
     print(f"Dashboard:  http://127.0.0.1:{args.port}/dashboard")
     print("Follow script against simulator:")
     print(f"  py person_follow.py --car http://127.0.0.1:{args.port} "
