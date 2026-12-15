@@ -183,3 +183,8 @@ def test_quality_clear():
 if __name__ == "__main__":
     for fn in [v for k, v in sorted(globals().items()) if k.startswith("test_")]:
         fn(); print("PASS", fn.__name__)
+
+def test_too_close_left_reverses_arc_left():
+    assert decide(0.30, 0.9)[0] == "Q"
+def test_too_close_right_reverses_arc_right():
+    assert decide(0.70, 0.9)[0] == "E"

@@ -101,9 +101,21 @@ def decide_explain(cx: float, height_frac: float,
             if right > left + 20:
                 return "H", SPEED_SLOW, "obstacle ahead, arcing right"
             return "S", 0, "obstacle ahead, both sides tight"
+    # Too close: back away. If the person is off-centre, reverse in
+    # an arc toward their side (Q = reverse-left, E = reverse-right)
+    # so the car keeps facing them instead of backing straight and
+    # losing alignment.
     if have_dist and dist_cm < DIST_TOO_CLOSE:
+        if offset < -CENTRE_ZONE:
+            return "Q", SPEED_SLOW, "too close, reversing arc-left"
+        if offset > CENTRE_ZONE:
+            return "E", SPEED_SLOW, "too close, reversing arc-right"
         return "B", SPEED_SLOW, "person too close (sensor)"
     if not have_dist and height_frac > CLOSE_FRAC:
+        if offset < -CENTRE_ZONE:
+            return "Q", SPEED_SLOW, "too close, reversing arc-left"
+        if offset > CENTRE_ZONE:
+            return "E", SPEED_SLOW, "too close, reversing arc-right"
         return "B", SPEED_SLOW, "person too close (camera)"
     if abs(offset) > TURN_ZONE:
         # Proportional: the closer the person is to the centre zone,
@@ -711,7 +723,7 @@ def main() -> None:
         # Smoothing: a new direction must repeat once before it replaces
         # the current one, so single-frame detection jitter cannot jerk
         # the car. Stop/back always apply immediately (safety first).
-        if cmd in ("S", "B") or cmd == stable_cmd:
+        if cmd in ("S", "B", "Q", "E") or cmd == stable_cmd:
             stable_cmd, pending_cmd, pending_count = cmd, None, 0
         elif cmd == pending_cmd:
             pending_count += 1
