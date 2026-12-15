@@ -21,6 +21,7 @@ Keys in the video window:  q = quit (car stops)   space = stop now
 """
 
 import argparse
+import logging
 import time
 
 import cv2
@@ -43,6 +44,11 @@ TURN_ZONE = 0.35       # beyond +-35% the person is at the frame edge:
 CLOSE_FRAC = 0.75      # person taller than 75% of frame = too close, back up
 STOP_FRAC = 0.55       # taller than 55% = at following distance, stop
 FAR_FRAC = 0.30        # shorter than 30% = far, drive faster
+logging.basicConfig(level=logging.INFO,
+                    format="%(asctime)s | %(levelname)-5s | %(name)s | %(message)s",
+                    datefmt="%H:%M:%S")
+log = logging.getLogger("follow")
+
 SPEED_SLOW = 170       # PWM 0..255 (motors are weak ~2V: keep speeds high)
 SPEED_FAST = 255
 SPEED_TURN = 220
@@ -54,7 +60,7 @@ def send(cmd: str, speed: int) -> None:
     try:
         requests.get(f"{CAR}/cmd", params={"d": cmd, "s": speed}, timeout=0.4)
     except requests.RequestException:
-        print("!! command failed - is the laptop on the car hotspot?")
+        log.warning("command failed - is the laptop on the car hotspot?")
 
 
 # Following distances from the real front ultrasonic sensor (cm).
@@ -613,11 +619,11 @@ def main() -> None:
     frame_no = 0
     cap = cv2.VideoCapture(STREAM_URL)
     if not cap.isOpened():
-        print(f"Cannot open {STREAM_URL}")
-        print("Check: car powered on, laptop joined to 'HumanFollowingRobot' WiFi.")
+        log.error("cannot open %s", STREAM_URL)
+        log.error("check: car powered on, laptop joined to 'HumanFollowingRobot' WiFi")
         return
 
-    print("Following started. Press q in the video window to stop.")
+    log.info("following started - press q in the video window to stop")
     last_cmd_time = 0.0
     lost_since = None
     stable_cmd, pending_cmd, pending_count = "S", None, 0
@@ -644,7 +650,7 @@ def main() -> None:
     while True:
         ok, frame = cap.read()
         if not ok:
-            print("Stream lost, retrying...")
+            log.warning("stream lost, retrying")
             time.sleep(0.5)
             cap.release()
             cap = cv2.VideoCapture(STREAM_URL)
@@ -745,6 +751,9 @@ def main() -> None:
             wall_cmd = wall.command(sensors.distances, cx - 0.5, now)
             if wall_cmd and cmd != "S":
                 cmd, speed, reason = wall_cmd
+            if reason != getattr(main, "_last_reason", None):
+                main._last_reason = reason
+                log.info("decision %s %s - %s", cmd, speed, reason)
             cv2.putText(frame, reason, (20, 115),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255), 2)
             if blocking and cmd in ("F", "G", "H"):
@@ -872,7 +881,7 @@ def main() -> None:
     send("S", 0)
     cap.release()
     cv2.destroyAllWindows()
-    print("Stopped.")
+    log.info("stopped")
 
 
 if __name__ == "__main__":

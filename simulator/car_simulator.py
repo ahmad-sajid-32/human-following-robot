@@ -25,6 +25,7 @@ No installs needed for the default mode (Python standard library).
 """
 
 import argparse
+import logging
 import json
 import math
 import struct
@@ -415,7 +416,11 @@ class Car:
                                       self.person2_y + dy / d * step)
 
 
-VERSION = "v26"
+VERSION = "v27"
+logging.basicConfig(level=logging.INFO,
+                    format="%(asctime)s | %(levelname)-5s | %(name)s | %(message)s",
+                    datefmt="%H:%M:%S")
+log = logging.getLogger("simulator")
 CAR = Car()
 USE_WEBCAM = False
 
@@ -569,7 +574,7 @@ button.on{background:var(--accent);color:var(--on-accent);
 a{color:var(--info)}
 </style></head><body>
 <header><div><h1>Human Following Robot — Simulator</h1>
-<div class='sub'>ESP32-CAM · L298N · 4× HC-SR04 · laptop YOLO brain · v26 ·
+<div class='sub'>ESP32-CAM · L298N · 4× HC-SR04 · laptop YOLO brain · v27 ·
 <a href='/dashboard' target='_blank'>car dashboard</a></div></div>
 <div class='pill wait' id='statePill'>● WAIT</div></header>
 <div class='grid'>
@@ -776,7 +781,7 @@ class Handler(BaseHTTPRequestHandler):
             # repeats the same /cmd many times per second
             if getattr(self.server, "last_control", None) != self.path:
                 self.server.last_control = self.path
-                print(f"[control] {self.path}", flush=True)
+                log.info("control %s", self.path)
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         if u.path == "/":
             self.send_body(SIM_PAGE)
@@ -871,7 +876,7 @@ class Handler(BaseHTTPRequestHandler):
                         ("ON" if CAR.dash_follow else "off"))
             self.send_body("{}")
         elif u.path == "/sim/clientlog":
-            print(f"[browser] {q.get('m', '')}", flush=True)
+            log.warning("browser %s", q.get("m", ""))
             self.send_body("{}")
         elif u.path == "/sim/follow":
             with CAR.lock:
@@ -921,11 +926,10 @@ def main():
     args = ap.parse_args()
     USE_WEBCAM = args.webcam
     threading.Thread(target=physics_loop, daemon=True).start()
-    print(f"Simulator:  http://127.0.0.1:{args.port}/  [{VERSION}]")
-    print(f"Dashboard:  http://127.0.0.1:{args.port}/dashboard")
-    print("Follow script against simulator:")
-    print(f"  py person_follow.py --car http://127.0.0.1:{args.port} "
-          f"--stream http://127.0.0.1:{args.port}/stream")
+    log.info("simulator http://127.0.0.1:%s/ [%s]", args.port, VERSION)
+    log.info("dashboard http://127.0.0.1:%s/dashboard", args.port)
+    log.info("follow: py laptop/person_follow.py --car http://127.0.0.1:%s "
+             "--stream http://127.0.0.1:%s/stream", args.port, args.port)
     ThreadingHTTPServer(("127.0.0.1", args.port), Handler).serve_forever()
 
 
