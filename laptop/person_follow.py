@@ -231,6 +231,66 @@ def pothole_reaction(boxes, sensors=None):
     return "slow", "pothole ahead, both sides tight, slowing"
 
 
+def image_quality(frame_bgr, gray, shake=0.0):
+    """Classify image degradation. Each cause has a distinct
+    signature and a distinct correct reaction:
+      fog          white veil: dark channel up, saturation down
+                   -> slow down, trust ultrasonic
+      low_light    mean brightness low + sensor grain (high-freq
+                   noise in flat areas) -> slow + enhance
+      motion_blur  blur WITH high frame-to-frame shake, directional
+                   -> slow down (rough surface / fast turn)
+      dirty_lens   blur that is LOCALISED: one region much softer
+                   than the rest, persistent -> warn, clean lens
+      out_of_focus uniform blur, no shake, colours intact
+                   -> warn only, no speed change
+      clear        none of the above
+    Returns (state, metrics dict)."""
+    import numpy as np
+    g = gray.astype("float32")
+    brightness = float(g.mean())
+    # Grain: high-frequency energy relative to overall contrast.
+    lap = np.abs(np.diff(g, axis=0)).mean() + np.abs(np.diff(g, axis=1)).mean()
+    noise = float(lap / (g.std() + 1e-6))
+    # Localised softness: split into 3x3 tiles, compare sharpest/softest.
+    h, w = g.shape
+    tiles = []
+    for i in range(3):
+        for j in range(3):
+            t = g[i*h//3:(i+1)*h//3, j*w//3:(j+1)*w//3]
+            tiles.append(float(np.abs(np.diff(t, axis=1)).mean()))
+    tiles = np.array(tiles)
+    local_ratio = float(tiles.min() / (tiles.max() + 1e-6))
+    sharp = visibility_score(gray)
+    m = {"brightness": brightness, "noise": noise, "sharp": sharp,
+         "local_ratio": local_ratio, "fog": fog_index(frame_bgr)}
+    if m["fog"] > FOG_INDEX_THRESHOLD:
+        return "fog", m
+    if brightness < 55 and noise > 0.55:
+        return "low_light", m
+    if sharp < FOG_THRESHOLD and shake > SHAKE_THRESHOLD:
+        return "motion_blur", m
+    if sharp < FOG_THRESHOLD and local_ratio < 0.35:
+        return "dirty_lens", m
+    if sharp < FOG_THRESHOLD:
+        return "out_of_focus", m
+    return "clear", m
+
+
+# Speed caps per state; None = warn only, do not slow the car.
+QUALITY_SPEED_CAPS = {"fog": FOG_SPEED_CAP, "low_light": 180,
+                      "motion_blur": SHAKE_SPEED_CAP,
+                      "dirty_lens": None, "out_of_focus": None,
+                      "clear": None}
+QUALITY_LABELS = {
+    "fog": "FOG - slowing, trusting sensors",
+    "low_light": "LOW LIGHT - slowing, use --enhance",
+    "motion_blur": "MOTION BLUR - rough/fast, slowing",
+    "dirty_lens": "DIRTY LENS? localised smudge - clean lens",
+    "out_of_focus": "OUT OF FOCUS? uniform blur",
+}
+
+
 class Ema:
     """Exponential moving average: smooths jittery detection centres.
     Standard in tracking pipelines (lightweight Kalman substitute)."""
@@ -585,17 +645,14 @@ def main() -> None:
         vis = visibility_score(gray)
         shake = shake_score(prev_gray, gray)
         prev_gray = gray
-        vis_state = classify_visibility(frame, gray)
-        if vis_state == "fog":
-            speed = min(speed, FOG_SPEED_CAP)
-            cv2.putText(frame, f"FOG {fog_index(frame):.2f} - slowing, "
-                               f"trusting sensors",
+        q_state, _qm = image_quality(frame, gray, shake)
+        cap = QUALITY_SPEED_CAPS[q_state]
+        if cap is not None:
+            speed = min(speed, cap)
+        if q_state != "clear":
+            cv2.putText(frame, QUALITY_LABELS[q_state],
                         (20, 145), cv2.FONT_HERSHEY_SIMPLEX, 0.8,
-                        (0, 165, 255), 2)
-        elif vis_state == "blur":
-            cv2.putText(frame, "image blur (lens/motion?)",
-                        (20, 145), cv2.FONT_HERSHEY_SIMPLEX, 0.8,
-                        (200, 200, 200), 2)
+                        (0, 165, 255) if cap else (200, 200, 200), 2)
         if shake > SHAKE_THRESHOLD and cmd in ("F", "G", "H"):
             speed = min(speed, SHAKE_SPEED_CAP)
             cv2.putText(frame, f"ROUGH SURFACE? shake {shake:.0f}",

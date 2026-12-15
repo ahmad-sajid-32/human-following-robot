@@ -149,6 +149,29 @@ def test_fog_vs_blur_distinguished():
     assert classify_visibility(foggy, gray(foggy)) == "fog"
     assert classify_visibility(blurry, gray(blurry)) in ("blur", "clear")
 
+
+from person_follow import image_quality
+
+def _gray(f): return f.mean(axis=2).astype("uint8")
+def test_quality_low_light():
+    rng = np.random.RandomState(3)
+    dark = (rng.rand(60, 80, 3) * 45).astype("uint8")  # dark + grain
+    assert image_quality(dark, _gray(dark))[0] == "low_light"
+def test_quality_motion_blur_needs_shake():
+    # Structured scene (blocks), then heavy horizontal smear
+    f = np.zeros((60, 80, 3), dtype="uint8")
+    f[::6, :, :] = 255; f[:, ::8, :] = 200; f[20:40, 30:55] = (0, 0, 255)
+    for _ in range(10):
+        f = ((f.astype("int16") + np.roll(f, 3, axis=1).astype("int16"))
+             // 2).astype("uint8")
+    assert image_quality(f, _gray(f), shake=40)[0] == "motion_blur"
+    assert image_quality(f, _gray(f), shake=0)[0] in (
+        "out_of_focus", "dirty_lens")
+def test_quality_clear():
+    rng = np.random.RandomState(5)
+    f = (rng.rand(60, 80, 3) * 255).astype("uint8")
+    assert image_quality(f, _gray(f))[0] == "clear"
+
 if __name__ == "__main__":
     for fn in [v for k, v in sorted(globals().items()) if k.startswith("test_")]:
         fn(); print("PASS", fn.__name__)
