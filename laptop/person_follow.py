@@ -869,25 +869,18 @@ def main() -> None:
             if reason != getattr(main, "_last_reason", None):
                 main._last_reason = reason
                 log.info("decision %s %s - %s", cmd, speed, reason)
-            cv2.putText(frame, reason, (20, 115),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255), 2)
             if blocking and cmd in ("F", "G", "H"):
                 cmd, speed = "S", 0       # obstacle ahead: wait, sensors
                 cv2.putText(frame, f"obstacle: {blocking}", (20, 80),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.9, (0, 165, 255), 2)
             lost_since = None
             cv2.rectangle(frame, (int(x1), int(y1)), (int(x2), int(y2)), (0, 255, 0), 2)
-            cv2.putText(frame, f"{cmd} {speed}", (int(x1), int(y1) - 8),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 0), 2)
         else:
             if lost_since is None:
                 lost_since = now
             cmd, speed, reason = lost_command(
                 now - last_seen_at if last_seen_at else 999,
                 last_offset, args.search)
-            cv2.putText(frame, reason, (20, 40),
-                        cv2.FONT_HERSHEY_SIMPLEX, 1.0,
-                        (0, 165, 255) if cmd != "S" else (0, 0, 255), 2)
         state = ("FOLLOW" if chosen is not None else
                  "LOST" if cmd != "S" else "WAIT")
         frame_no += 1
