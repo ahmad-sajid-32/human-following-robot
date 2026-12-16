@@ -318,8 +318,7 @@ def image_quality(frame_bgr, gray, shake=0.0):
     contrast = float(g.std())
     m["saturation"] = saturation
     m["contrast"] = contrast
-    unique_colours = len(np.unique(frame_bgr.reshape(-1, 3), axis=0))
-    if (m["fog"] > FOG_INDEX_THRESHOLD and unique_colours > 200
+    if (m["fog"] > FOG_INDEX_THRESHOLD
             and saturation < 0.28 and contrast < 48):
         return "fog", m
     if brightness < 55 and noise > 0.55:
@@ -667,13 +666,11 @@ def draw_hud(frame, state, cmd, speed, reason, distances, fps, follow_off):
     blue = (255, 200, 160)
     green = (120, 230, 60)
     red = (60, 60, 235)
-    overlay = frame.copy()
     label = "FOLLOW OFF" if follow_off else state
     (tw, _), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.7, 2)
-    cv2.rectangle(overlay, (16, 16), (86 + tw, 64), dark, -1)
-    cv2.rectangle(overlay, (w - 150, 16), (w - 16, 64), dark, -1)
-    cv2.rectangle(overlay, (16, h - 76), (w - 16, h - 16), dark, -1)
-    cv2.addWeighted(overlay, 0.78, frame, 0.22, 0, frame)
+    cv2.rectangle(frame, (16, 16), (86 + tw, 64), dark, -1)
+    cv2.rectangle(frame, (w - 150, 16), (w - 16, 64), dark, -1)
+    cv2.rectangle(frame, (16, h - 76), (w - 16, h - 16), dark, -1)
     cv2.circle(frame, (42, 40), 8, red if follow_off else green, -1)
     cv2.putText(frame, label, (60, 48), cv2.FONT_HERSHEY_SIMPLEX, 0.7,
                 white, 2)
@@ -922,7 +919,9 @@ def main() -> None:
         shake = shake_score(prev_gray, gray)
         prev_gray = gray
         if frame_no % 5 == 0 or not hasattr(main, "_q_state"):
-            main._q_state, _qm = quality.update(frame, gray, shake)
+            small = cv2.resize(frame, (160, 120))
+            main._q_state, _qm = quality.update(
+                small, cv2.cvtColor(small, cv2.COLOR_BGR2GRAY), shake)
         q_state = main._q_state
         speed_cap = QUALITY_SPEED_CAPS[q_state]
         if speed_cap is not None:
