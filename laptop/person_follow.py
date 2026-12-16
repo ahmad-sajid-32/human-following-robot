@@ -721,10 +721,11 @@ def main() -> None:
                          "(needs left/right pairing; default: wait still)")
     ap.add_argument("--conf", type=float, default=0.45,
                     help="YOLO confidence threshold (try 0.3 in the dark)")
-    ap.add_argument("--model", default="yolov8s.onnx",
-                    help="YOLO weights. Default yolov8s.onnx: exported "
-                         "from yolov8s.pt on first run (ONNX Runtime, "
-                         "faster + more accurate than yolov8n.pt)")
+    ap.add_argument("--model", default="yolov8n.onnx",
+                    help="YOLO weights. Default yolov8n.onnx: exported "
+                         "from yolov8n.pt on first run (ONNX Runtime "
+                         "speed, same accuracy). yolov8s.onnx = more "
+                         "accurate, slower (measured 12-13 fps)")
     ap.add_argument("--pothole-model", default=None,
                     help="path/URL of a specialist pothole YOLO model "
                          "(e.g. https://huggingface.co/peterhdd/"
