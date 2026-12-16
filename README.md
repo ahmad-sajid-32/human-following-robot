@@ -17,7 +17,8 @@ OV2640 camera ──► ESP32-CAM (sole controller)
                     ├─ port 81: MJPEG video stream
                     ├─ 4x HC-SR04 (Front/Back/Left/Right) safety override
                     └─ L298N motor driver ──► 4 mecanum-wheel motors (2 channels)
-Laptop: YOLOv8n person detection on the stream ──► drive commands
+Laptop: YOLOv8n (ONNX Runtime) detection on the stream ──► drive commands
+        + detection-state JSON (port 8090) for the dashboard overlay
 ```
 
 Two web servers on purpose: the endless video stream handler would block
@@ -30,6 +31,8 @@ drive commands if they shared one server.
 | `firmware/07_esp32cam_car_firmware/` | Car firmware (Arduino, ESP32 core 3.x, AI Thinker ESP32-CAM) |
 | `laptop/person_follow.py` | YOLO person-following brain |
 | `laptop/setup_laptop.bat` | Windows setup for the laptop side |
+| `START-SIMULATION.bat` | One-click simulation (reuses running simulator) |
+| `START-ROBOT.bat` | One-click real car (checks car reachable first) |
 | `simulator/car_simulator.py` | Fake car with identical endpoints for hardware-free testing/demos |
 | `docs/` | Flash + first-test checklist, build plans, inventory |
 | `archive/` | Superseded sketches 01-06 (design evolution; do not flash) |
@@ -71,12 +74,11 @@ The simulator itself needs no packages; the venv is for the laptop
 follower (YOLO/OpenCV) and simulator `--webcam` mode.
 
 ### Simulator (no hardware)
-```
-py simulator/car_simulator.py
-```
-Open http://127.0.0.1:8080 (top-down room, drag the person) and
-http://127.0.0.1:8080/dashboard. Add `--webcam` to stream your webcam
-instead of the synthetic camera (needs `opencv-python`).
+Double-click `START-SIMULATION.bat` (simulator + follower; browser is
+not auto-opened), then open http://127.0.0.1:8080 (top-down room, drag
+the person) and http://127.0.0.1:8080/dashboard yourself.
+Manual equivalent: `py simulator/car_simulator.py --webcam` plus
+`py laptop/person_follow.py --car http://127.0.0.1:8080 --stream http://127.0.0.1:8080/stream --watch phone`.
 
 ### Real car
 1. Arduino IDE + **esp32 by Espressif Systems** board package (3.x),
@@ -86,13 +88,19 @@ instead of the synthetic camera (needs `opencv-python`).
 3. Join WiFi `HumanFollowingRobot`, open http://192.168.4.1 for the
    dashboard. Change `AP_PASS` in the firmware before real use.
 4. Laptop following: run `laptop/setup_laptop.bat` once (with internet),
-   join the car hotspot, then `py laptop/person_follow.py`.
-   Against the simulator:
-   `py laptop/person_follow.py --car http://127.0.0.1:8080 --stream http://127.0.0.1:8080/stream`
+   join the car hotspot, double-click `START-ROBOT.bat`, open
+   http://192.168.4.1 yourself and flip the dashboard Follow toggle ON.
+   First run exports `yolov8n.onnx` from the .pt (one time); measured
+   20 fps on a Ryzen 5 5600U. `--model yolov8s.onnx` = more accurate,
+   slower (12-13 fps measured).
 
 ## Safety behaviour
 
 - Front sensor < 15 cm blocks forward; back sensor < 15 cm blocks reverse.
 - No command for 600 ms (WiFi drop, script closed, button released) = stop.
-- Manual dashboard and the follow script must not run at the same time;
-  both send commands and the last one wins.
+- Dashboard Follow toggle gates the laptop brain; any manual dashboard
+  press cancels follow immediately.
+- Dashboard camera = raw stream + browser-drawn detection overlay
+  (coordinates only from the laptop, no frame re-encoding).
+- Phone snapshots (dashboard toggle) save one image per watched-object
+  first sighting; event log on the dashboard shows toggles/sightings.
