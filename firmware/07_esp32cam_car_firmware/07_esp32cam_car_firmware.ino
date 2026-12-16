@@ -415,17 +415,7 @@ fetch('/sim/clientlog?m='+encodeURIComponent('DASH JS ERROR '+l+': '+m))
 var timer=null,followOn=false,snapOn=false;
 var camEl=document.getElementById('cam');
 var rawStream='http://'+location.hostname+':'+(location.port=='8080'?'8080':'81')+'/stream';
-function useRaw(){if(camEl.src!==rawStream)camEl.src=rawStream;}
-camEl.onerror=function(){useRaw();};
-// ?raw=1 pins the raw stream (no annotated retry) - used with --no-annotated
-var rawOnly=location.search.indexOf('raw')>=0;
-if(rawOnly){camEl.src=rawStream;}else{
-  camEl.src=annStream;
-  setInterval(function(){
-    // if annotated feed is down, keep raw; retry annotated every 15s
-    if(camEl.src===rawStream){camEl.src=annStream;}
-  },15000);
-}
+camEl.src=rawStream;
 function send(c){var s=document.getElementById('speed').value;
 fetch('/cmd?d='+c+'&s='+(c=='S'?0:s)+'&src=ui').catch(function(){});}
 function start(c){stopT();send(c);
