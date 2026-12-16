@@ -1,12 +1,20 @@
 @echo off
-REM Human Following Robot - one double-click start (simulator mode)
-REM For the real car: join HumanFollowingRobot WiFi, then run
-REM   laptop\auto_start.ps1   (or the person_follow command in README)
+REM Human Following Robot - REAL CAR start
+REM Before double-clicking: power the car, join its WiFi
+REM (HumanFollowingRobot), then run this. Browser is NOT opened;
+REM open the dashboard yourself when ready:
+REM   Dashboard: http://192.168.4.1/
+REM Extra args pass to the follower, e.g.  START-ROBOT.bat --no-annotated
 cd /d %~dp0
 if exist .venv\Scripts\python.exe (set PY=.venv\Scripts\python.exe) else (set PY=py)
-start "Simulator" %PY% simulator\car_simulator.py --webcam
-timeout /t 2 /nobreak >nul
-start "" http://127.0.0.1:8080/
-start "" http://127.0.0.1:8080/dashboard
-%PY% laptop\person_follow.py --car http://127.0.0.1:8080 --stream http://127.0.0.1:8080/stream --watch phone
+curl -s -o nul --max-time 2 http://192.168.4.1/status
+if not %errorlevel%==0 (
+  echo Car not reachable at 192.168.4.1
+  echo Power the car and join the HumanFollowingRobot WiFi first.
+  pause
+  exit /b 1
+)
+echo Car found. Dashboard: http://192.168.4.1/
+echo Flip the dashboard Follow toggle ON when ready.
+%PY% laptop\person_follow.py --car http://192.168.4.1 --stream http://192.168.4.1:81/stream --watch phone %*
 pause

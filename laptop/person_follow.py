@@ -722,6 +722,9 @@ def main() -> None:
                          "(phone, laptop, book, cup, bottle...)")
     ap.add_argument("--record", action="store_true",
                     help="record the annotated stream to an .mp4 file")
+    ap.add_argument("--no-annotated", action="store_true",
+                    help="do not serve annotated stream to dashboard "
+                         "(performance test / raw dashboard feed)")
     ap.add_argument("--snapshots", action="store_true",
                     help="save key-moment snapshots (acquired/lost/"
                          "obstacle/watched object) to snapshots/")
@@ -748,7 +751,7 @@ def main() -> None:
     stable_cmd, pending_cmd, pending_count = "S", None, 0
     tracker = TargetTracker()
     stuck = StuckMonitor()
-    annotated = AnnotatedServer()
+    annotated = None if args.no_annotated else AnnotatedServer()
     wall = WallFollower()
     was_reversing_out = False
     sensors = SensorPoller(CAR)
@@ -981,7 +984,7 @@ def main() -> None:
             send(cmd, speed)
             last_cmd_time = now
 
-        if frame_no % 2 == 0:
+        if annotated is not None and frame_no % 2 == 0:
             annotated.publish(frame)
         cv2.imshow("Human Following Robot", frame)
         key = cv2.waitKey(1) & 0xFF
