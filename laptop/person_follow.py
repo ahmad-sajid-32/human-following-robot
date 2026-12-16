@@ -676,7 +676,7 @@ def draw_hud(frame, state, cmd, speed, reason, distances, fps, follow_off):
                 cv2.FONT_HERSHEY_SIMPLEX, 0.7, white, 2)
     cv2.putText(frame, f"{cmd} {speed}", (34, h - 34),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.95, amber, 2)
-    cv2.putText(frame, reason[:44], (170, h - 38),
+    cv2.putText(frame, reason[:30], (170, h - 38),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.65, (238, 233, 230), 2)
     if distances:
         d = distances
