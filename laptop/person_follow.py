@@ -687,6 +687,30 @@ def draw_hud(frame, state, cmd, speed, reason, distances, fps, follow_off):
 
 
 
+def load_model(path):
+    """Load YOLO weights, exporting .onnx from the .pt on first run.
+    ONNX Runtime is 2-3x faster than PyTorch on CPU at identical
+    accuracy, which pays for the larger yolov8s model. Falls back
+    to the .pt if export or onnxruntime is unavailable."""
+    import os
+    if path.endswith(".onnx") and not os.path.exists(path):
+        pt = path[:-5] + ".pt"
+        try:
+            log.info("exporting %s -> %s (one time)...", pt, path)
+            YOLO(pt).export(format="onnx", imgsz=320)
+        except Exception as e:
+            log.warning("ONNX export failed (%s); using %s", e, pt)
+            return YOLO(pt)
+    try:
+        return YOLO(path)
+    except Exception as e:
+        if path.endswith(".onnx"):
+            pt = path[:-5] + ".pt"
+            log.warning("ONNX load failed (%s); using %s", e, pt)
+            return YOLO(pt)
+        raise
+
+
 def main() -> None:
     global CAR, STREAM_URL
     ap = argparse.ArgumentParser(description="Human Following Robot - laptop brain")
@@ -697,9 +721,10 @@ def main() -> None:
                          "(needs left/right pairing; default: wait still)")
     ap.add_argument("--conf", type=float, default=0.45,
                     help="YOLO confidence threshold (try 0.3 in the dark)")
-    ap.add_argument("--model", default="yolov8n.pt",
-                    help="YOLO weights: yolov8n.pt fast, yolov8s.pt "
-                         "more accurate in poor light (slower)")
+    ap.add_argument("--model", default="yolov8s.onnx",
+                    help="YOLO weights. Default yolov8s.onnx: exported "
+                         "from yolov8s.pt on first run (ONNX Runtime, "
+                         "faster + more accurate than yolov8n.pt)")
     ap.add_argument("--pothole-model", default=None,
                     help="path/URL of a specialist pothole YOLO model "
                          "(e.g. https://huggingface.co/peterhdd/"
@@ -719,7 +744,7 @@ def main() -> None:
                          "detection")
     args = ap.parse_args()
     CAR, STREAM_URL = args.car.rstrip("/"), args.stream
-    model = YOLO(args.model)
+    model = load_model(args.model)
     pothole_model = YOLO(args.pothole_model) if args.pothole_model else None
     frame_no = 0
     cap = cv2.VideoCapture(STREAM_URL)
