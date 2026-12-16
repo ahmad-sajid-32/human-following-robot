@@ -1,4 +1,9 @@
 __pycache__/
 *.pyc
-*.pt
 .venv/
+# Model weights (downloaded/exported on first run)
+*.pt
+*.onnx
+# Runtime output
+snapshots/
+*.mp4
