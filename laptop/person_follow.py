@@ -973,11 +973,10 @@ def main() -> None:
         state_server.publish({
                 "box": list(chosen) if chosen else None,
                 "people": [list(b) for b in people],
-                "objects": [{"label": COCO_NAMES[c],
-                             "box": [o[1], o[2], o[3], o[4]],
-                             "watch": c in watch_ids}
-                            for c, *o in
-                            [(ob[0], *ob[1:]) for ob in obstacles]],
+                "objects": [{"label": COCO_NAMES[ob[0]],
+                             "box": list(ob[1:5]),
+                             "watch": ob[0] in watch_ids}
+                            for ob in obstacles],
                 "state": state, "cmd": cmd, "speed": speed,
                 "reason": reason, "fps": round(fps),
                 "follow_off": follow_off})
