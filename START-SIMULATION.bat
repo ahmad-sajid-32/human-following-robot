@@ -15,7 +15,9 @@ if %errorlevel%==0 (
   start "Simulator" %PY% simulator\car_simulator.py --webcam
   timeout /t 2 /nobreak >nul
 )
+set RAWQ=
+for %%A in (%*) do if /i "%%A"=="--no-annotated" set RAWQ=?raw=1
 echo Room:      http://127.0.0.1:8080/
-echo Dashboard: http://127.0.0.1:8080/dashboard
+echo Dashboard: http://127.0.0.1:8080/dashboard%RAWQ%
 %PY% laptop\person_follow.py --car http://127.0.0.1:8080 --stream http://127.0.0.1:8080/stream --watch phone %*
 pause

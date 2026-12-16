@@ -367,7 +367,7 @@ font-weight:600;cursor:pointer;margin-right:10px;touch-action:none;user-select:n
 <div class='sub' id='conn'>connecting...</div></header>
 <div class='grid'>
 <div class='col'>
-<div class='card'><h2>Camera</h2><img class='cam' id='cam'>
+<div class='card'><h2>Camera</h2><div style='position:relative'><img class='cam' id='cam'><canvas id='overlay' style='position:absolute;inset:0;width:100%;height:100%;pointer-events:none'></canvas></div>
 <span class='chip ok' id='camChip'>Camera</span>
 <span class='chip warn' id='stateChip'>Manual</span></div>
 <div style='display:flex;gap:20px;flex-wrap:wrap'>
@@ -415,14 +415,17 @@ fetch('/sim/clientlog?m='+encodeURIComponent('DASH JS ERROR '+l+': '+m))
 var timer=null,followOn=false,snapOn=false;
 var camEl=document.getElementById('cam');
 var rawStream='http://'+location.hostname+':'+(location.port=='8080'?'8080':'81')+'/stream';
-var annStream='http://127.0.0.1:8090/annotated';
 function useRaw(){if(camEl.src!==rawStream)camEl.src=rawStream;}
 camEl.onerror=function(){useRaw();};
-camEl.src=annStream;
-setInterval(function(){
-  // if annotated feed is down, keep raw; retry annotated every 15s
-  if(camEl.src===rawStream){camEl.src=annStream;}
-},15000);
+// ?raw=1 pins the raw stream (no annotated retry) - used with --no-annotated
+var rawOnly=location.search.indexOf('raw')>=0;
+if(rawOnly){camEl.src=rawStream;}else{
+  camEl.src=annStream;
+  setInterval(function(){
+    // if annotated feed is down, keep raw; retry annotated every 15s
+    if(camEl.src===rawStream){camEl.src=annStream;}
+  },15000);
+}
 function send(c){var s=document.getElementById('speed').value;
 fetch('/cmd?d='+c+'&s='+(c=='S'?0:s)+'&src=ui').catch(function(){});}
 function start(c){stopT();send(c);
@@ -461,6 +464,31 @@ document.getElementById('snapState').style.color=on?'var(--ok)':'#8a93a3';}
 document.getElementById('snapSwitch').onclick=function(){
 var on=!snapOn;setSnap(on);
 fetch('/snapshots?on='+(on?1:0)).catch(function(){});};
+
+var ov=document.getElementById('overlay');
+function drawState(s){var r=camEl.getBoundingClientRect();
+ov.width=r.width;ov.height=r.height;
+var c=ov.getContext('2d');c.clearRect(0,0,ov.width,ov.height);
+if(s.box){c.strokeStyle='#3ce678';c.lineWidth=3;
+c.strokeRect(s.box[0]*ov.width,s.box[1]*ov.height,
+(s.box[2]-s.box[0])*ov.width,(s.box[3]-s.box[1])*ov.height);}
+c.fillStyle='rgba(12,14,18,0.82)';
+c.fillRect(12,12,190,40);c.fillRect(ov.width-112,12,100,40);
+c.fillRect(12,ov.height-56,ov.width-24,44);
+c.fillStyle=s.follow_off?'#eb3c3c':'#3ce678';
+c.beginPath();c.arc(32,32,7,0,7);c.fill();
+c.fillStyle='#fff';c.font='bold 15px system-ui';
+c.fillText(s.follow_off?'FOLLOW OFF':s.state,48,38);
+c.fillText(s.fps+' fps',ov.width-92,38);
+c.fillStyle='#ffd166';c.font='bold 20px system-ui';
+c.fillText(s.cmd+' '+s.speed,26,ov.height-26);
+c.fillStyle='#e8e6e3';c.font='15px system-ui';
+c.fillText(s.reason,120,ov.height-28);}
+setInterval(function(){
+fetch('http://127.0.0.1:8090/state').then(function(r){return r.json();})
+.then(drawState).catch(function(){
+var c=ov.getContext('2d');c.clearRect(0,0,ov.width,ov.height);});
+},200);
 function fmt(v){return v>=999?'--':v;}
 setInterval(function(){
 fetch('/status').then(function(r){return r.json();}).then(function(j){

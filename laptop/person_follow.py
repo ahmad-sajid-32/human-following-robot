@@ -22,6 +22,7 @@ Keys in the video window:  q = quit (car stops)   space = stop now
 
 import argparse
 import logging
+import json
 import time
 
 import cv2
@@ -416,16 +417,16 @@ def lost_command(seconds_lost: float, last_offset: float | None,
     return "S", 0, "no person"
 
 
-class AnnotatedServer:
-    """Re-broadcasts the annotated frames (box, decision text) as
-    MJPEG on port 8090 so the dashboard camera card can show the
-    detection view, not just raw video. Dashboard falls back to the
-    car's raw stream when this is not running."""
+class StateServer:
+    """Publishes detection state as JSON on port 8090. The dashboard
+    draws boxes/HUD over the RAW stream in the browser, so no frame
+    is ever re-encoded: ESP32 MJPEG -> browser, coordinates only
+    from the laptop."""
 
     def __init__(self, port=8090):
         import threading
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-        self.frame = None
+        self.state = {}
         self.lock = threading.Lock()
         outer = self
 
@@ -434,25 +435,19 @@ class AnnotatedServer:
                 pass
 
             def do_GET(self):
-                if self.path != "/annotated":
+                if self.path != "/state":
                     self.send_response(404); self.end_headers(); return
+                with outer.lock:
+                    body = json.dumps(outer.state).encode()
                 self.send_response(200)
-                self.send_header("Content-Type",
-                                 "multipart/x-mixed-replace;boundary=frame")
+                self.send_header("Content-Type", "application/json")
                 self.send_header("Access-Control-Allow-Origin", "*")
+                self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 try:
-                    while True:
-                        with outer.lock:
-                            data = outer.frame
-                        if data:
-                            self.wfile.write(
-                                b"\r\n--frame\r\nContent-Type: image/jpeg"
-                                b"\r\nContent-Length: "
-                                + str(len(data)).encode()
-                                + b"\r\n\r\n" + data)
-                        time.sleep(0.08)
-                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                    self.wfile.write(body)
+                except (BrokenPipeError, ConnectionResetError,
+                        ConnectionAbortedError):
                     pass
 
         class QuietServer(ThreadingHTTPServer):
@@ -467,14 +462,11 @@ class AnnotatedServer:
         self.server = QuietServer(("0.0.0.0", port), Handler)
         threading.Thread(target=self.server.serve_forever,
                          daemon=True).start()
-        log.info("annotated stream http://127.0.0.1:%s/annotated", port)
+        log.info("detection state http://127.0.0.1:%s/state", port)
 
-    def publish(self, frame):
-        ok, jpg = cv2.imencode(".jpg", frame,
-                               [cv2.IMWRITE_JPEG_QUALITY, 70])
-        if ok:
-            with self.lock:
-                self.frame = jpg.tobytes()
+    def publish(self, state):
+        with self.lock:
+            self.state = state
 
 
 class StuckMonitor:
@@ -723,7 +715,7 @@ def main() -> None:
     ap.add_argument("--record", action="store_true",
                     help="record the annotated stream to an .mp4 file")
     ap.add_argument("--no-annotated", action="store_true",
-                    help="do not serve annotated stream to dashboard "
+                    help="do not serve detection state to dashboard "
                          "(performance test / raw dashboard feed)")
     ap.add_argument("--snapshots", action="store_true",
                     help="save key-moment snapshots (acquired/lost/"
@@ -751,7 +743,7 @@ def main() -> None:
     stable_cmd, pending_cmd, pending_count = "S", None, 0
     tracker = TargetTracker()
     stuck = StuckMonitor()
-    annotated = None if args.no_annotated else AnnotatedServer()
+    annotated = None if args.no_annotated else StateServer()
     wall = WallFollower()
     was_reversing_out = False
     sensors = SensorPoller(CAR)
@@ -984,8 +976,12 @@ def main() -> None:
             send(cmd, speed)
             last_cmd_time = now
 
-        if annotated is not None and frame_no % 2 == 0:
-            annotated.publish(frame)
+        if annotated is not None:
+            annotated.publish({
+                "box": list(chosen) if chosen else None,
+                "state": state, "cmd": cmd, "speed": speed,
+                "reason": reason, "fps": round(fps),
+                "follow_off": follow_off})
         cv2.imshow("Human Following Robot", frame)
         key = cv2.waitKey(1) & 0xFF
         if key == ord("q"):

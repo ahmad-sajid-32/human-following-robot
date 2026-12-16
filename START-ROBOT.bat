@@ -14,7 +14,9 @@ if not %errorlevel%==0 (
   pause
   exit /b 1
 )
-echo Car found. Dashboard: http://192.168.4.1/
+set RAWQ=
+for %%A in (%*) do if /i "%%A"=="--no-annotated" set RAWQ=?raw=1
+echo Car found. Dashboard: http://192.168.4.1/%RAWQ%
 echo Flip the dashboard Follow toggle ON when ready.
 %PY% laptop\person_follow.py --car http://192.168.4.1 --stream http://192.168.4.1:81/stream --watch phone %*
 pause
