@@ -308,19 +308,17 @@ def image_quality(frame_bgr, gray, shake=0.0):
     local_ratio = float(tiles.min() / (tiles.max() + 1e-6))
     sharp = visibility_score(gray)
     m = {"brightness": brightness, "noise": noise, "sharp": sharp,
-         "local_ratio": local_ratio, "fog": fog_index(frame_bgr)}
-    # Fog = veil + washed saturation + collapsed contrast, together.
-    # A bright wall raises the dark channel alone but keeps contrast
-    # and colour; flat synthetic images have no scene at all.
-    f = frame_bgr.astype("float32") / 255.0
-    mx, mn = f.max(axis=2), f.min(axis=2)
-    saturation = float(((mx - mn) / (mx + 1e-6)).mean())
-    contrast = float(g.std())
-    m["saturation"] = saturation
-    m["contrast"] = contrast
-    if (m["fog"] > FOG_INDEX_THRESHOLD
-            and saturation < 0.28 and contrast < 48):
-        return "fog", m
+         "local_ratio": local_ratio}
+    # FOG DISABLED (Ahmad, 17 Dec 2026): thresholds uncalibrated and
+    # false-triggered on bright walls; re-enable after calibrating
+    # on real fog footage. Kept for reference:
+    # f = frame_bgr.astype("float32") / 255.0
+    # mx, mn = f.max(axis=2), f.min(axis=2)
+    # saturation = float(((mx - mn) / (mx + 1e-6)).mean())
+    # contrast = float(g.std())
+    # if (fog_index(frame_bgr) > FOG_INDEX_THRESHOLD
+    #         and saturation < 0.28 and contrast < 48):
+    #     return "fog", m
     if brightness < 55 and noise > 0.55:
         return "low_light", m
     return "clear", m   # blur causes decided by QualityMonitor
