@@ -462,6 +462,14 @@ var c=ov.getContext('2d');c.clearRect(0,0,ov.width,ov.height);
 if(s.box){c.strokeStyle='#3ce678';c.lineWidth=3;
 c.strokeRect(s.box[0]*ov.width,s.box[1]*ov.height,
 (s.box[2]-s.box[0])*ov.width,(s.box[3]-s.box[1])*ov.height);}
+
+(s.people||[]).forEach(function(b){c.strokeStyle='#a0a0a0';c.lineWidth=1;
+c.strokeRect(b[0]*ov.width,b[1]*ov.height,(b[2]-b[0])*ov.width,(b[3]-b[1])*ov.height);});
+(s.objects||[]).forEach(function(o){var b=o.box;
+c.strokeStyle=o.watch?'#ff00ff':'#ff9f1a';c.lineWidth=2;
+c.strokeRect(b[0]*ov.width,b[1]*ov.height,(b[2]-b[0])*ov.width,(b[3]-b[1])*ov.height);
+c.fillStyle=o.watch?'#ff00ff':'#ff9f1a';c.font='bold 13px system-ui';
+c.fillText(o.label.toUpperCase(),b[0]*ov.width,b[1]*ov.height-5);});
 c.fillStyle='rgba(12,14,18,0.82)';
 c.fillRect(12,12,190,40);c.fillRect(ov.width-112,12,100,40);
 c.fillRect(12,ov.height-56,ov.width-24,44);
