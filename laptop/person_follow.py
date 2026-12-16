@@ -714,9 +714,6 @@ def main() -> None:
                          "(phone, laptop, book, cup, bottle...)")
     ap.add_argument("--record", action="store_true",
                     help="record the annotated stream to an .mp4 file")
-    ap.add_argument("--no-annotated", action="store_true",
-                    help="do not serve detection state to dashboard "
-                         "(performance test / raw dashboard feed)")
     ap.add_argument("--snapshots", action="store_true",
                     help="save key-moment snapshots (acquired/lost/"
                          "obstacle/watched object) to snapshots/")
@@ -743,7 +740,7 @@ def main() -> None:
     stable_cmd, pending_cmd, pending_count = "S", None, 0
     tracker = TargetTracker()
     stuck = StuckMonitor()
-    annotated = None if args.no_annotated else StateServer()
+    state_server = StateServer()
     wall = WallFollower()
     was_reversing_out = False
     sensors = SensorPoller(CAR)
@@ -976,8 +973,7 @@ def main() -> None:
             send(cmd, speed)
             last_cmd_time = now
 
-        if annotated is not None:
-            annotated.publish({
+        state_server.publish({
                 "box": list(chosen) if chosen else None,
                 "state": state, "cmd": cmd, "speed": speed,
                 "reason": reason, "fps": round(fps),

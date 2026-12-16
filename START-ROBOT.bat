@@ -4,7 +4,7 @@ REM Before double-clicking: power the car, join its WiFi
 REM (HumanFollowingRobot), then run this. Browser is NOT opened;
 REM open the dashboard yourself when ready:
 REM   Dashboard: http://192.168.4.1/
-REM Extra args pass to the follower, e.g.  START-ROBOT.bat --no-annotated
+REM Extra args pass to the follower
 cd /d %~dp0
 if exist .venv\Scripts\python.exe (set PY=.venv\Scripts\python.exe) else (set PY=py)
 curl -s -o nul --max-time 2 http://192.168.4.1/status
