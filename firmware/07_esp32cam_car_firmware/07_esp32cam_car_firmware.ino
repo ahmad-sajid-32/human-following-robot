@@ -163,6 +163,11 @@ void applyDrive() {
 // Fire one Trig line, measure BOTH echo lines at once.
 // Trig A: F answers on Echo1, B on Echo2. Trig B: L on Echo1, R on Echo2.
 void pingPair(int trig, int &dEcho1, int &dEcho2) {
+  // Wait for both echo lines to settle low before firing, so a stuck
+  // high echo from the previous pair cannot mask this measurement.
+  unsigned long settle = micros();
+  while ((digitalRead(PIN_ECHO_1) || digitalRead(PIN_ECHO_2)) &&
+         micros() - settle < 20000) { }
   digitalWrite(trig, LOW);  delayMicroseconds(3);
   digitalWrite(trig, HIGH); delayMicroseconds(10);
   digitalWrite(trig, LOW);
@@ -181,7 +186,7 @@ void pingPair(int trig, int &dEcho1, int &dEcho2) {
 void readSensors() {
   int a, b;
   pingPair(PIN_TRIG_A, a, b); distF = a; distB = b;
-  delay(40);
+  delay(60);
   pingPair(PIN_TRIG_B, a, b); distL = a; distR = b;
 }
 
@@ -561,8 +566,8 @@ void setup() {
   for (int i = 0; i < 4; i++) { ledcAttachChannel(motorPins[i], 20000, 8, i + 2); ledcWrite(motorPins[i], 0); }
   pinMode(PIN_TRIG_A, OUTPUT); digitalWrite(PIN_TRIG_A, LOW);
   pinMode(PIN_TRIG_B, OUTPUT); digitalWrite(PIN_TRIG_B, LOW);
-  pinMode(PIN_ECHO_1, INPUT);
-  pinMode(PIN_ECHO_2, INPUT);
+  pinMode(PIN_ECHO_1, INPUT_PULLDOWN);
+  pinMode(PIN_ECHO_2, INPUT_PULLDOWN);
 
   // Zero-initialise first: the struct has fields we do not set below
   // (fb_location, sccb port, ...). Leaving them as stack garbage can
