@@ -7,3 +7,5 @@ __pycache__/
 # Runtime output
 snapshots/
 *.mp4
+# Arduino build output (Export Compiled Binary)
+firmware/**/build/
