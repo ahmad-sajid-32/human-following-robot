@@ -48,6 +48,7 @@
 #include <WiFi.h>
 #include "esp_http_server.h"
 #include <Update.h>  // OTA web update (/update)
+#include <Preferences.h>  // NVS persistence for camera settings
 
 // ---------------- config ----------------
 const char *AP_SSID = "HumanFollowingRobot";
@@ -282,7 +283,7 @@ static esp_err_t cmd_handler(httpd_req_t *req) {
 static esp_err_t status_handler(httpd_req_t *req) {
   char body[1200];
   int n = snprintf(body, sizeof(body),
-    "{\"fw\":\"v2.1-diag\",\"cam\":%s,\"camErr\":%d,\"psram\":%s,\"cmd\":\"%c\","
+    "{\"fw\":\"v2.2-cam\",\"cam\":%s,\"camErr\":%d,\"psram\":%s,\"cmd\":\"%c\","
     "\"follow\":%s,\"snapshots\":%s,\"F\":%d,\"B\":%d,\"L\":%d,\"R\":%d,"
     "\"rawUs\":[%d,%d,%d,%d],\"rise\":[%lu,%lu,%lu,%lu],\"pings\":%lu,\"echoIdle\":[%d,%d],\"events\":[",
     cameraOk ? "true" : "false", cameraErr,
@@ -639,6 +640,173 @@ static esp_err_t root_handler(httpd_req_t *req) {
   return httpd_resp_send(req, DASHBOARD_HTML, HTTPD_RESP_USE_STRLEN);
 }
 
+
+// ---------------- camera setup page (/camera) ----------------
+// Separate full camera-settings page like the ESP32 CameraWebServer
+// example (Ahmad, 22 Dec 2026): every sensor option live-adjustable
+// so feed quality can be tuned by eye without reflashing. Settings
+// persist in NVS and are re-applied at boot. GET /control?var=&val=
+// sets one option; GET /camstatus returns all current values.
+static Preferences camPrefs;
+struct CamSetting { const char *name; int def; };
+static const CamSetting CAM_SETTINGS[] = {
+  {"framesize", 9},    // 9 = SVGA 800x600
+  {"quality", 12}, {"brightness", 0}, {"contrast", 0},
+  {"saturation", 0}, {"sharpness", 0}, {"denoise", 0},
+  {"special_effect", 0}, {"wb_mode", 0}, {"awb", 1},
+  {"awb_gain", 1}, {"exposure_ctrl", 1}, {"aec2", 0},
+  {"ae_level", 0}, {"aec_value", 300}, {"gain_ctrl", 1},
+  {"agc_gain", 0}, {"gainceiling", 0}, {"bpc", 0}, {"wpc", 1},
+  {"raw_gma", 1}, {"lenc", 1}, {"hmirror", 1}, {"vflip", 1},
+  {"dcw", 1}, {"colorbar", 0},
+};
+static bool applyCamSetting(sensor_t *sensor, const char *var, int val) {
+  if (!strcmp(var, "framesize")) {
+    if (sensor->pixformat == PIXFORMAT_JPEG)
+      return sensor->set_framesize(sensor, (framesize_t)val) == 0;
+    return false;
+  }
+  if (!strcmp(var, "quality")) return sensor->set_quality(sensor, val) == 0;
+  if (!strcmp(var, "contrast")) return sensor->set_contrast(sensor, val) == 0;
+  if (!strcmp(var, "brightness")) return sensor->set_brightness(sensor, val) == 0;
+  if (!strcmp(var, "saturation")) return sensor->set_saturation(sensor, val) == 0;
+  if (!strcmp(var, "sharpness")) return sensor->set_sharpness(sensor, val) == 0;
+  if (!strcmp(var, "denoise")) return sensor->set_denoise(sensor, val) == 0;
+  if (!strcmp(var, "special_effect")) return sensor->set_special_effect(sensor, val) == 0;
+  if (!strcmp(var, "wb_mode")) return sensor->set_wb_mode(sensor, val) == 0;
+  if (!strcmp(var, "awb")) return sensor->set_whitebal(sensor, val) == 0;
+  if (!strcmp(var, "awb_gain")) return sensor->set_awb_gain(sensor, val) == 0;
+  if (!strcmp(var, "exposure_ctrl")) return sensor->set_exposure_ctrl(sensor, val) == 0;
+  if (!strcmp(var, "aec2")) return sensor->set_aec2(sensor, val) == 0;
+  if (!strcmp(var, "ae_level")) return sensor->set_ae_level(sensor, val) == 0;
+  if (!strcmp(var, "aec_value")) return sensor->set_aec_value(sensor, val) == 0;
+  if (!strcmp(var, "gain_ctrl")) return sensor->set_gain_ctrl(sensor, val) == 0;
+  if (!strcmp(var, "agc_gain")) return sensor->set_agc_gain(sensor, val) == 0;
+  if (!strcmp(var, "gainceiling")) return sensor->set_gainceiling(sensor, (gainceiling_t)val) == 0;
+  if (!strcmp(var, "bpc")) return sensor->set_bpc(sensor, val) == 0;
+  if (!strcmp(var, "wpc")) return sensor->set_wpc(sensor, val) == 0;
+  if (!strcmp(var, "raw_gma")) return sensor->set_raw_gma(sensor, val) == 0;
+  if (!strcmp(var, "lenc")) return sensor->set_lenc(sensor, val) == 0;
+  if (!strcmp(var, "hmirror")) return sensor->set_hmirror(sensor, val) == 0;
+  if (!strcmp(var, "vflip")) return sensor->set_vflip(sensor, val) == 0;
+  if (!strcmp(var, "dcw")) return sensor->set_dcw(sensor, val) == 0;
+  if (!strcmp(var, "colorbar")) return sensor->set_colorbar(sensor, val) == 0;
+  return false;
+}
+static void loadCamSettings() {
+  sensor_t *sensor = esp_camera_sensor_get();
+  if (!sensor) return;
+  camPrefs.begin("camera", true);
+  for (auto &c : CAM_SETTINGS)
+    applyCamSetting(sensor, c.name, camPrefs.getInt(c.name, c.def));
+  camPrefs.end();
+}
+static esp_err_t control_handler(httpd_req_t *req) {
+  char query[96] = {0}, var[32] = {0}, val[16] = {0};
+  if (httpd_req_get_url_query_str(req, query, sizeof(query)) != ESP_OK ||
+      httpd_query_key_value(query, "var", var, sizeof(var)) != ESP_OK ||
+      httpd_query_key_value(query, "val", val, sizeof(val)) != ESP_OK) {
+    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "var/val required");
+    return ESP_FAIL;
+  }
+  sensor_t *sensor = esp_camera_sensor_get();
+  if (!sensor || !applyCamSetting(sensor, var, atoi(val))) {
+    httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "set failed");
+    return ESP_FAIL;
+  }
+  camPrefs.begin("camera", false);
+  camPrefs.putInt(var, atoi(val));
+  camPrefs.end();
+  httpd_resp_set_type(req, "application/json");
+  return httpd_resp_send(req, "{}", HTTPD_RESP_USE_STRLEN);
+}
+static esp_err_t camstatus_handler(httpd_req_t *req) {
+  sensor_t *sensor = esp_camera_sensor_get();
+  if (!sensor) {
+    httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "no sensor");
+    return ESP_FAIL;
+  }
+  char body[700];
+  snprintf(body, sizeof(body),
+    "{\"framesize\":%u,\"quality\":%u,\"brightness\":%d,\"contrast\":%d,"
+    "\"saturation\":%d,\"sharpness\":%d,\"denoise\":%u,"
+    "\"special_effect\":%u,\"wb_mode\":%u,\"awb\":%u,\"awb_gain\":%u,"
+    "\"exposure_ctrl\":%u,\"aec2\":%u,\"ae_level\":%d,\"aec_value\":%u,"
+    "\"gain_ctrl\":%u,\"agc_gain\":%u,\"gainceiling\":%u,\"bpc\":%u,"
+    "\"wpc\":%u,\"raw_gma\":%u,\"lenc\":%u,\"hmirror\":%u,\"vflip\":%u,"
+    "\"dcw\":%u,\"colorbar\":%u}",
+    sensor->status.framesize, sensor->status.quality,
+    sensor->status.brightness, sensor->status.contrast,
+    sensor->status.saturation, sensor->status.sharpness,
+    sensor->status.denoise, sensor->status.special_effect,
+    sensor->status.wb_mode, sensor->status.awb, sensor->status.awb_gain,
+    sensor->status.aec, sensor->status.aec2, sensor->status.ae_level,
+    sensor->status.aec_value, sensor->status.agc,
+    sensor->status.agc_gain, sensor->status.gainceiling,
+    sensor->status.bpc, sensor->status.wpc, sensor->status.raw_gma,
+    sensor->status.lenc, sensor->status.hmirror, sensor->status.vflip,
+    sensor->status.dcw, sensor->status.colorbar);
+  httpd_resp_set_type(req, "application/json");
+  return httpd_resp_send(req, body, HTTPD_RESP_USE_STRLEN);
+}
+static const char CAMERA_HTML[] = R"HTML(
+<!DOCTYPE html><html><head><meta charset='utf-8'>
+<meta name='viewport' content='width=device-width,initial-scale=1'>
+<title>Human Following Robot - Camera setup</title>
+<style>body{font-family:system-ui;padding:16px;max-width:1100px;margin:auto}
+img{width:100%;background:#111;border-radius:12px}
+.row{display:flex;align-items:center;gap:12px;margin:8px 0}
+.row label{width:190px;font-size:14px}.row input[type=range]{flex:1}
+.row b{width:44px;text-align:right}select{flex:1;padding:6px}
+.note{color:#666;font-size:13px}</style></head><body>
+<h1>Camera setup</h1>
+<p class='note'>Live feed below. Every change applies instantly and is
+saved on the car (survives reboot). Stream serves one viewer: close the
+dashboard tab while tuning here. <a href='/'>Back to dashboard</a></p>
+<img id='cam'><div id='controls'></div>
+<script>
+document.getElementById('cam').src='http://'+location.hostname+':81/stream';
+var defs=[
+['framesize','Resolution','select',{5:'QVGA 320x240',8:'VGA 640x480',9:'SVGA 800x600',10:'XGA 1024x768',11:'HD 1280x720',12:'SXGA 1280x1024',13:'UXGA 1600x1200'}],
+['quality','Quality (lower=better)','range',4,63],
+['brightness','Brightness','range',-2,2],['contrast','Contrast','range',-2,2],
+['saturation','Saturation','range',-2,2],['sharpness','Sharpness','range',-2,2],
+['denoise','Denoise','range',0,8],
+['special_effect','Special effect','select',{0:'None',1:'Negative',2:'Grayscale',3:'Red tint',4:'Green tint',5:'Blue tint',6:'Sepia'}],
+['wb_mode','White balance mode','select',{0:'Auto',1:'Sunny',2:'Cloudy',3:'Office',4:'Home'}],
+['awb','Auto white balance','check'],['awb_gain','AWB gain','check'],
+['exposure_ctrl','Auto exposure','check'],['aec2','AEC DSP','check'],
+['ae_level','AE level','range',-2,2],['aec_value','Exposure value','range',0,1200],
+['gain_ctrl','Auto gain','check'],['agc_gain','Gain','range',0,30],
+['gainceiling','Gain ceiling','select',{0:'2x',1:'4x',2:'8x',3:'16x',4:'32x',5:'64x',6:'128x'}],
+['bpc','Black pixel correction','check'],['wpc','White pixel correction','check'],
+['raw_gma','Raw gamma','check'],['lenc','Lens correction','check'],
+['hmirror','Mirror','check'],['vflip','Flip vertical','check'],
+['dcw','Downsize EN','check'],['colorbar','Color bar test','check']];
+function send(v,val){fetch('/control?var='+v+'&val='+val).catch(function(){});}
+fetch('/camstatus').then(function(r){return r.json();}).then(function(st){
+var box=document.getElementById('controls');
+defs.forEach(function(d){var row=document.createElement('div');row.className='row';
+var lab=document.createElement('label');lab.textContent=d[1];row.appendChild(lab);
+var el;
+if(d[2]=='select'){el=document.createElement('select');
+Object.keys(d[3]).forEach(function(k){var o=document.createElement('option');
+o.value=k;o.textContent=d[3][k];el.appendChild(o);});el.value=st[d[0]];
+el.onchange=function(){send(d[0],el.value);};}
+else if(d[2]=='check'){el=document.createElement('input');el.type='checkbox';
+el.checked=!!st[d[0]];el.onchange=function(){send(d[0],el.checked?1:0);};}
+else{el=document.createElement('input');el.type='range';el.min=d[3];el.max=d[4];
+el.value=st[d[0]];var b=document.createElement('b');b.textContent=el.value;
+el.oninput=function(){b.textContent=el.value;send(d[0],el.value);};
+row.appendChild(el);row.appendChild(b);box.appendChild(row);return;}
+row.appendChild(el);box.appendChild(row);});});
+</script></body></html>
+)HTML";
+static esp_err_t camera_page_handler(httpd_req_t *req) {
+  httpd_resp_set_type(req, "text/html");
+  return httpd_resp_send(req, CAMERA_HTML, HTTPD_RESP_USE_STRLEN);
+}
+
 void startServer() {
   // Server 1 (port 80): status page + drive commands. Must stay responsive.
   httpd_config_t config = HTTPD_DEFAULT_CONFIG();
@@ -654,6 +822,9 @@ void startServer() {
   httpd_uri_t event = {"/event", HTTP_GET, event_handler, NULL};
   httpd_uri_t updPage = {"/update", HTTP_GET, update_page_handler, NULL};
   httpd_uri_t updPost = {"/update", HTTP_POST, update_post_handler, NULL};
+  httpd_uri_t camPage = {"/camera", HTTP_GET, camera_page_handler, NULL};
+  httpd_uri_t control = {"/control", HTTP_GET, control_handler, NULL};
+  httpd_uri_t camstat = {"/camstatus", HTTP_GET, camstatus_handler, NULL};
   httpd_register_uri_handler(server, &root);
   httpd_register_uri_handler(server, &cmd);
   httpd_register_uri_handler(server, &status);
@@ -662,6 +833,9 @@ void startServer() {
   httpd_register_uri_handler(server, &event);
   httpd_register_uri_handler(server, &updPage);
   httpd_register_uri_handler(server, &updPost);
+  httpd_register_uri_handler(server, &camPage);
+  httpd_register_uri_handler(server, &control);
+  httpd_register_uri_handler(server, &camstat);
 
   // Server 2 (port 81): video stream only. Its handler loops forever,
   // so it gets its own server task and can never block drive commands.
@@ -728,8 +902,7 @@ void setup() {
   if (cameraOk) {
     // Camera is mounted upside down in the roof: flip the image in
     // the sensor so dashboard + detection both see it upright.
-    sensor_t *sensor = esp_camera_sensor_get();
-    if (sensor) { sensor->set_vflip(sensor, 1); sensor->set_hmirror(sensor, 1); }
+    loadCamSettings();  // NVS-saved /camera settings (defaults: SVGA, flip+mirror)
   }
 
   WiFi.mode(WIFI_AP);
