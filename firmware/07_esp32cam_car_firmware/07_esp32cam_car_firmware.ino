@@ -92,6 +92,12 @@ volatile int distF = 999, distB = 999, distL = 999, distR = 999;
 // -1 = echo never rose, -2 = rose but never fell. Exposed in /status
 // so a dead sensor shows WHERE the signal dies, not just "--".
 volatile int rawUs[4] = {-1, -1, -1, -1};
+// Diagnostic counters (v2.1): how often each echo actually rose, and
+// the idle level of both echo lines between pings. Left reading was
+// random noise (Ahmad, 22 Dec), so counts separate real echoes from
+// spurious pulses: a working sensor rises on (nearly) every ping.
+volatile unsigned long riseCount[4] = {0, 0, 0, 0};
+volatile unsigned long pingCount = 0;
 volatile unsigned long lastCmdMs = 0;
 bool cameraOk = false;
 int cameraErr = 0;              // esp_camera_init() result, shown on page
@@ -216,11 +222,14 @@ void pingPair(int trig, int &dEcho1, int &dEcho2, int idx1, int idx2) {
     return raw / 58;
   };
   int r1, r2;
+  if (s1) riseCount[idx1]++;
+  if (s2) riseCount[idx2]++;
   dEcho1 = conv(s1, e1, r1); rawUs[idx1] = r1;
   dEcho2 = conv(s2, e2, r2); rawUs[idx2] = r2;
 }
 
 void readSensors() {
+  pingCount++;
   int a, b;
   pingPair(PIN_TRIG_A, a, b, 0, 1); distF = a; distB = b;
   delay(60);
@@ -273,15 +282,17 @@ static esp_err_t cmd_handler(httpd_req_t *req) {
 static esp_err_t status_handler(httpd_req_t *req) {
   char body[1200];
   int n = snprintf(body, sizeof(body),
-    "{\"fw\":\"v2\",\"cam\":%s,\"camErr\":%d,\"psram\":%s,\"cmd\":\"%c\","
+    "{\"fw\":\"v2.1-diag\",\"cam\":%s,\"camErr\":%d,\"psram\":%s,\"cmd\":\"%c\","
     "\"follow\":%s,\"snapshots\":%s,\"F\":%d,\"B\":%d,\"L\":%d,\"R\":%d,"
-    "\"rawUs\":[%d,%d,%d,%d],\"events\":[",
+    "\"rawUs\":[%d,%d,%d,%d],\"rise\":[%lu,%lu,%lu,%lu],\"pings\":%lu,\"echoIdle\":[%d,%d],\"events\":[",
     cameraOk ? "true" : "false", cameraErr,
     psramOk ? "true" : "false", currentCmd,
     followMode ? "true" : "false",
     snapshotsMode ? "true" : "false",
     distF, distB, distL, distR,
-    rawUs[0], rawUs[1], rawUs[2], rawUs[3]);
+    rawUs[0], rawUs[1], rawUs[2], rawUs[3],
+    riseCount[0], riseCount[1], riseCount[2], riseCount[3],
+    pingCount, digitalRead(PIN_ECHO_1), digitalRead(PIN_ECHO_2));
   int count = eventHead < 8 ? eventHead : 8;
   for (int i = 0; i < count; i++) {
     const char *e = eventLog[(eventHead - 1 - i) % 8];
