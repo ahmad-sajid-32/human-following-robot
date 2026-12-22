@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# car_simulator.py — virtual Human Following Robot speaking the real car's HTTP language for dashboard/follower testing.
 """
 car_simulator.py - a fake Human Following Robot car for the laptop.
 
@@ -55,7 +56,7 @@ class Car:
         self.cmd = "S"
         self.speed = 0
         self.last_cmd = time.time()
-        self.pairing = "LEFT_RIGHT"   # default mode (Ahmad, 15 Dec 2026)
+        self.pairing = "DIAGONAL"   # proven real-car pairing (Ahmad manual test, 20 Dec 2026)
         self.person_x, self.person_y = 380.0, 225.0
         self.person2_x, self.person2_y = 480.0, 340.0
         self.two_person = False
@@ -104,9 +105,11 @@ class Car:
             table = {"F": (s, s), "G": (s, s), "H": (s, s), "B": (-s, -s),
                      "Q": (-s, -s), "E": (-s, -s)}
         elif self.pairing == "DIAGONAL":
-            table = {"F": (s, s), "B": (-s, -s), "L": (-s, s),
-                     "G": (-s, s), "R": (s, -s), "H": (s, -s),
-                     "Q": (-s, -s), "E": (-s, -s)}
+            # Proven real-car map: F=A-,B+ B=A+,B- L=A+,B+ R=A-,B-
+            table = {"F": (-s, s), "B": (s, -s), "L": (s, s),
+                     "R": (-s, -s), "G": (-(s // 2), s),
+                     "H": (-s, s // 2), "Q": (s, -(s // 2)),
+                     "E": (s // 2, -s)}
         else:  # LEFT_RIGHT tank steering; G/H forward arcs, Q/E reverse arcs
             table = {"F": (s, s), "B": (-s, -s), "L": (-s, s),
                      "R": (s, -s), "G": (s // 2, s), "H": (s, s // 2),
@@ -346,10 +349,10 @@ class Car:
             dist_f, dist_b, _, _ = self.distances()
             self.blocked = False
             was_blocked = self.blocked
-            if a > 0 and b > 0 and dist_f < FRONT_STOP_CM:
+            if self.cmd in "FGH" and dist_f < FRONT_STOP_CM:
                 a = b = 0
                 self.blocked = True
-            if a < 0 and b < 0 and dist_b < BACK_STOP_CM:
+            if self.cmd in "BQE" and dist_b < BACK_STOP_CM:
                 a = b = 0
                 self.blocked = True
             if self.blocked and not was_blocked:
@@ -357,11 +360,20 @@ class Car:
             self.chan_a, self.chan_b = a, b
             va = a / 255.0 * MAX_SPEED_CMS
             vb = b / 255.0 * MAX_SPEED_CMS
-            if self.pairing == "DIAGONAL" and a == -b and a != 0:
-                # strafe: sideways, heading unchanged
-                side = va  # channel A diagonal drives lateral motion
-                self.x += -math.sin(self.heading) * side * dt * -1
-                self.y += math.cos(self.heading) * side * dt * -1
+            if self.pairing == "DIAGONAL":
+                # Mecanum motion from the command vector: forward/back
+                # along heading, strafe perpendicular, heading fixed.
+                vec = {"F": (1, 0), "B": (-1, 0), "L": (0, -1),
+                       "R": (0, 1), "G": (1, -0.5), "H": (1, 0.5),
+                       "Q": (-1, -0.5), "E": (-1, 0.5)}
+                fx, fy = vec.get(self.cmd, (0, 0))
+                if a == 0 and b == 0:
+                    fx = fy = 0
+                spd = self.speed / 255.0 * MAX_SPEED_CMS
+                self.x += (math.cos(self.heading) * fx
+                           - math.sin(self.heading) * fy) * spd * dt
+                self.y += (math.sin(self.heading) * fx
+                           + math.cos(self.heading) * fy) * spd * dt
             else:
                 v = (va + vb) / 2.0
                 # Canvas y grows downward, so heading increase = clockwise

@@ -1,4 +1,8 @@
-// 07_esp32cam_car_firmware.ino — Human Following Robot (FINAL architecture)
+// 07_esp32cam_car_firmware.ino — Human Following Robot firmware v2
+// v2 (20 Dec 2026): proven diagonal mecanum drive map, edge-qualified
+// sensor capture with raw debug in /status, OTA web update at /update,
+// SVGA camera. First v2 flash by USB with an OTA partition scheme;
+// after that, updates go over WiFi via http://192.168.4.1/update
 // ESP32-CAM is the ONLY controller. No Arduino UNO, no stock board.
 //   - Streams camera video over WiFi to the laptop (person detection there)
 //   - Receives drive commands from the laptop over WiFi
@@ -43,6 +47,7 @@
 #include "esp_camera.h"
 #include <WiFi.h>
 #include "esp_http_server.h"
+#include <Update.h>  // OTA web update (/update)
 
 // ---------------- config ----------------
 const char *AP_SSID = "HumanFollowingRobot";
@@ -61,7 +66,7 @@ const unsigned long CMD_TIMEOUT_MS = 600;  // no command -> stop
 // Default = the diagram (front pair / rear pair): straight-line following.
 // Change after the channel test on the status page if wiring differs.
 enum Pairing { PAIRING_LEFT_RIGHT, PAIRING_DIAGONAL, PAIRING_FRONT_REAR };
-const Pairing PAIRING = PAIRING_LEFT_RIGHT;  // default mode (Ahmad, 15 Dec 2026); verify with channel A/B test
+const Pairing PAIRING = PAIRING_DIAGONAL;  // PROVEN by Ahmad manual test 20 Dec 2026: F button moved left, L button moved forward (controls rotated 90 deg under tank table)
 
 // AI-Thinker ESP32-CAM camera pins (standard, do not change)
 #define PWDN_GPIO_NUM 32
@@ -83,6 +88,10 @@ const Pairing PAIRING = PAIRING_LEFT_RIGHT;  // default mode (Ahmad, 15 Dec 2026
 
 // ---------------- state ----------------
 volatile int distF = 999, distB = 999, distL = 999, distR = 999;
+// Raw sensor debug (v2): last echo pulse width us per sensor (F,B,L,R),
+// -1 = echo never rose, -2 = rose but never fell. Exposed in /status
+// so a dead sensor shows WHERE the signal dies, not just "--".
+volatile int rawUs[4] = {-1, -1, -1, -1};
 volatile unsigned long lastCmdMs = 0;
 bool cameraOk = false;
 int cameraErr = 0;              // esp_camera_init() result, shown on page
@@ -128,14 +137,21 @@ void applyDrive() {
       default:                      chanA = 0;  chanB = 0;  break;  // L/R/S
     }
   } else if (PAIRING == PAIRING_DIAGONAL) {
-    // A = FL+RR, B = FR+RL. L/R commands strafe sideways.
+    // PROVEN map (Ahmad manual test, 20 Dec 2026): the old tank table
+    // rotated every direction 90 degrees. True channel signs:
+    //   Forward A-,B+ | Back A+,B- | StrafeL A+,B+ | StrafeR A-,B-
+    // Diagonals blend forward/back with strafe at half strength.
+    // Turn-in-place is impossible with one L298N diagonal pairing.
     switch (currentCmd) {
-      case 'F': chanA = s;  chanB = s;  break;
-      case 'B': chanA = -s; chanB = -s; break;
-      case 'L': case 'G': chanA = -s; chanB = s;  break;  // strafe left
-      case 'R': case 'H': chanA = s;  chanB = -s; break;  // strafe right
-      case 'Q': case 'E': chanA = -s; chanB = -s; break;  // reverse (no arc in this pairing)
-      default:  chanA = 0;  chanB = 0;  break;
+      case 'F': chanA = -s;     chanB = s;      break;  // forward
+      case 'B': chanA = s;      chanB = -s;     break;  // back
+      case 'L': chanA = s;      chanB = s;      break;  // strafe left
+      case 'R': chanA = -s;     chanB = -s;     break;  // strafe right
+      case 'G': chanA = -s / 2; chanB = s;      break;  // fwd + left
+      case 'H': chanA = -s;     chanB = s / 2;  break;  // fwd + right
+      case 'Q': chanA = s;      chanB = -s / 2; break;  // back + left
+      case 'E': chanA = s / 2;  chanB = -s;     break;  // back + right
+      default:  chanA = 0;      chanB = 0;      break;
     }
   } else {  // PAIRING_LEFT_RIGHT: A = left side, B = right side (tank)
     switch (currentCmd) {
@@ -150,11 +166,14 @@ void applyDrive() {
       default:  chanA = 0;     chanB = 0;     break;
     }
   }
-  // Safety override: sensors beat the laptop, always.
-  bool movingFwd = (chanA > 0 && chanB > 0);
-  bool movingBack = (chanA < 0 && chanB < 0);
-  if (movingFwd && distF < FRONT_STOP_CM) { chanA = 0; chanB = 0; }
-  if (movingBack && distB < BACK_STOP_CM) { chanA = 0; chanB = 0; }
+  // Safety override: sensors beat the laptop, always. Guard by the
+  // commanded direction (channel signs no longer mean fwd/back).
+  if ((currentCmd == 'F' || currentCmd == 'G' || currentCmd == 'H')
+      && distF < FRONT_STOP_CM) { chanA = 0; chanB = 0; }
+  if ((currentCmd == 'B' || currentCmd == 'Q' || currentCmd == 'E')
+      && distB < BACK_STOP_CM) { chanA = 0; chanB = 0; }
+  if (currentCmd == 'L' && distL < FRONT_STOP_CM) { chanA = 0; chanB = 0; }
+  if (currentCmd == 'R' && distR < FRONT_STOP_CM) { chanA = 0; chanB = 0; }
   setChannel(PIN_IN1, PIN_IN2, chanA);
   setChannel(PIN_IN3, PIN_IN4, chanB);
 }
@@ -162,7 +181,7 @@ void applyDrive() {
 // ---------------- sensors ----------------
 // Fire one Trig line, measure BOTH echo lines at once.
 // Trig A: F answers on Echo1, B on Echo2. Trig B: L on Echo1, R on Echo2.
-void pingPair(int trig, int &dEcho1, int &dEcho2) {
+void pingPair(int trig, int &dEcho1, int &dEcho2, int idx1, int idx2) {
   // Wait for both echo lines to settle low before firing, so a stuck
   // high echo from the previous pair cannot mask this measurement.
   unsigned long settle = micros();
@@ -171,23 +190,41 @@ void pingPair(int trig, int &dEcho1, int &dEcho2) {
   digitalWrite(trig, LOW);  delayMicroseconds(3);
   digitalWrite(trig, HIGH); delayMicroseconds(10);
   digitalWrite(trig, LOW);
+  // Blanking: ignore the first 120 us (trigger burst). An echo line
+  // already high in this window is stale/crosstalk, not a reading --
+  // accepting it produced the fake "Left = 1 cm" (v1 bug, 20 Dec).
+  delayMicroseconds(120);
   unsigned long t0 = micros(), s1 = 0, s2 = 0, e1 = 0, e2 = 0;
-  while (micros() - t0 < 15000) {           // ~2.5 m max
-    if (!s1 && digitalRead(PIN_ECHO_1)) s1 = micros();
-    if (s1 && !e1 && !digitalRead(PIN_ECHO_1)) e1 = micros();
-    if (!s2 && digitalRead(PIN_ECHO_2)) s2 = micros();
-    if (s2 && !e2 && !digitalRead(PIN_ECHO_2)) e2 = micros();
+  bool low1 = !digitalRead(PIN_ECHO_1), low2 = !digitalRead(PIN_ECHO_2);
+  while (micros() - t0 < 25000) {           // ~4 m window
+    int v1 = digitalRead(PIN_ECHO_1), v2 = digitalRead(PIN_ECHO_2);
+    if (!v1) low1 = true;
+    if (!v2) low2 = true;
+    // Rise only counts after the line has been seen low (clean edge).
+    if (!s1 && low1 && v1) s1 = micros();
+    if (s1 && !e1 && !v1) e1 = micros();
+    if (!s2 && low2 && v2) s2 = micros();
+    if (s2 && !e2 && !v2) e2 = micros();
     if (e1 && e2) break;
   }
-  dEcho1 = (s1 && e1) ? (int)((e1 - s1) / 58) : 999;
-  dEcho2 = (s2 && e2) ? (int)((e2 - s2) / 58) : 999;
+  // Pulse <116 us (<2 cm) is below HC-SR04 minimum: invalid, not 1 cm.
+  auto conv = [](unsigned long a, unsigned long b, int &raw) {
+    if (!a) { raw = -1; return 999; }        // echo never rose
+    if (!b) { raw = -2; return 999; }        // rose, never fell
+    raw = (int)(b - a);
+    if (raw < 116) return 999;
+    return raw / 58;
+  };
+  int r1, r2;
+  dEcho1 = conv(s1, e1, r1); rawUs[idx1] = r1;
+  dEcho2 = conv(s2, e2, r2); rawUs[idx2] = r2;
 }
 
 void readSensors() {
   int a, b;
-  pingPair(PIN_TRIG_A, a, b); distF = a; distB = b;
+  pingPair(PIN_TRIG_A, a, b, 0, 1); distF = a; distB = b;
   delay(60);
-  pingPair(PIN_TRIG_B, a, b); distL = a; distR = b;
+  pingPair(PIN_TRIG_B, a, b, 2, 3); distL = a; distR = b;
 }
 
 // ---------------- web endpoints ----------------
@@ -234,16 +271,17 @@ static esp_err_t cmd_handler(httpd_req_t *req) {
 
 // Live status as JSON for the dashboard (polled every 500 ms).
 static esp_err_t status_handler(httpd_req_t *req) {
-  char body[900];
+  char body[1200];
   int n = snprintf(body, sizeof(body),
-    "{\"cam\":%s,\"camErr\":%d,\"psram\":%s,\"cmd\":\"%c\","
+    "{\"fw\":\"v2\",\"cam\":%s,\"camErr\":%d,\"psram\":%s,\"cmd\":\"%c\","
     "\"follow\":%s,\"snapshots\":%s,\"F\":%d,\"B\":%d,\"L\":%d,\"R\":%d,"
-    "\"events\":[",
+    "\"rawUs\":[%d,%d,%d,%d],\"events\":[",
     cameraOk ? "true" : "false", cameraErr,
     psramOk ? "true" : "false", currentCmd,
     followMode ? "true" : "false",
     snapshotsMode ? "true" : "false",
-    distF, distB, distL, distR);
+    distF, distB, distL, distR,
+    rawUs[0], rawUs[1], rawUs[2], rawUs[3]);
   int count = eventHead < 8 ? eventHead : 8;
   for (int i = 0; i < count; i++) {
     const char *e = eventLog[(eventHead - 1 - i) % 8];
@@ -388,7 +426,7 @@ font-weight:600;cursor:pointer;margin-right:10px;touch-action:none;user-select:n
 <button class='testbtn' data-cmd='1'>Ch A</button>
 <button class='testbtn' data-cmd='2'>Ch B</button>
 <p style='color:var(--muted);font-size:13px;margin-top:14px'>
-Keys: W fwd, X reverse, A/D turn, Q/E fwd arcs, Z/C reverse arcs. Release = stop. Manual press cancels follow.</p>
+Keys: W fwd, X reverse, A/D strafe, Q/E fwd diagonals, Z/C reverse diagonals. Release = stop. Manual press cancels follow. Firmware update: /update</p>
 </div></div></div>
 <div class='col'>
 <div class='card follow off' id='followCard'><h2>Follow mode</h2>
@@ -521,6 +559,70 @@ document.getElementById('conn').textContent='no link';});
 
 )HTML";
 
+
+// OTA web update (v2): GET /update serves an upload page, POST /update
+// receives the raw .bin (same technique as the ESP2SOTA web-server
+// method). Requires an OTA partition scheme selected for the USB
+// flash that first installs v2; keep this code in every future build
+// or wireless updating is lost.
+static const char UPDATE_HTML[] = R"HTML(
+<!DOCTYPE html><html><head><meta charset='utf-8'>
+<meta name='viewport' content='width=device-width,initial-scale=1'>
+<title>Human Following Robot - Firmware update</title></head>
+<body style='font-family:system-ui;padding:24px;max-width:560px;margin:auto'>
+<h1>Firmware update</h1>
+<p>Choose the compiled .bin (Sketch &gt; Export Compiled Binary).
+The car reboots on the new firmware when the upload finishes.
+Keep the car still and powered during the update.</p>
+<input type='file' id='f' accept='.bin'>
+<button id='b' style='padding:12px 22px;font-size:16px'>Update</button>
+<p id='st'></p>
+<script>
+document.getElementById('b').onclick=function(){
+var f=document.getElementById('f').files[0];
+if(!f){document.getElementById('st').textContent='Choose a .bin first';return;}
+var st=document.getElementById('st');st.textContent='Uploading...';
+fetch('/update',{method:'POST',body:f}).then(function(r){return r.text();})
+.then(function(t){st.textContent=t+' Rebooting - reconnect to the car WiFi, then reload the dashboard.';})
+.catch(function(e){st.textContent='Upload failed: '+e;});};
+</script></body></html>
+)HTML";
+
+static esp_err_t update_page_handler(httpd_req_t *req) {
+  httpd_resp_set_type(req, "text/html");
+  return httpd_resp_send(req, UPDATE_HTML, HTTPD_RESP_USE_STRLEN);
+}
+
+static esp_err_t update_post_handler(httpd_req_t *req) {
+  // Stop the car before touching flash.
+  currentCmd = 'S'; currentSpeed = 0; applyDrive();
+  int total = req->content_len;
+  if (total <= 0 || !Update.begin(total)) {
+    httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
+                        "OTA begin failed (partition scheme?)");
+    return ESP_FAIL;
+  }
+  char buf[1024];
+  int remaining = total;
+  while (remaining > 0) {
+    int n = httpd_req_recv(req, buf, min(remaining, (int)sizeof(buf)));
+    if (n <= 0) { Update.abort(); return ESP_FAIL; }
+    if (Update.write((uint8_t *)buf, n) != (size_t)n) {
+      Update.abort(); return ESP_FAIL;
+    }
+    remaining -= n;
+  }
+  if (!Update.end(true)) {
+    httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
+                        "OTA verify failed");
+    return ESP_FAIL;
+  }
+  httpd_resp_sendstr(req, "Update OK.");
+  delay(500);
+  ESP.restart();
+  return ESP_OK;
+}
+
 static esp_err_t root_handler(httpd_req_t *req) {
   httpd_resp_set_type(req, "text/html");
   return httpd_resp_send(req, DASHBOARD_HTML, HTTPD_RESP_USE_STRLEN);
@@ -539,12 +641,16 @@ void startServer() {
   httpd_uri_t follow = {"/follow", HTTP_GET, follow_handler, NULL};
   httpd_uri_t snaps = {"/snapshots", HTTP_GET, snapshots_handler, NULL};
   httpd_uri_t event = {"/event", HTTP_GET, event_handler, NULL};
+  httpd_uri_t updPage = {"/update", HTTP_GET, update_page_handler, NULL};
+  httpd_uri_t updPost = {"/update", HTTP_POST, update_post_handler, NULL};
   httpd_register_uri_handler(server, &root);
   httpd_register_uri_handler(server, &cmd);
   httpd_register_uri_handler(server, &status);
   httpd_register_uri_handler(server, &follow);
   httpd_register_uri_handler(server, &snaps);
   httpd_register_uri_handler(server, &event);
+  httpd_register_uri_handler(server, &updPage);
+  httpd_register_uri_handler(server, &updPost);
 
   // Server 2 (port 81): video stream only. Its handler loops forever,
   // so it gets its own server task and can never block drive commands.
@@ -589,7 +695,7 @@ void setup() {
   config.pin_reset = RESET_GPIO_NUM;
   config.xclk_freq_hz = 20000000;
   config.pixel_format = PIXFORMAT_JPEG;
-  config.frame_size = FRAMESIZE_VGA;        // 640x480: good for detection
+  config.frame_size = FRAMESIZE_SVGA;       // 800x600 (v2: raised from VGA; measure fps, step back if stream suffers)
   config.jpeg_quality = 12;
   config.grab_mode = CAMERA_GRAB_LATEST;
   psramOk = psramFound();

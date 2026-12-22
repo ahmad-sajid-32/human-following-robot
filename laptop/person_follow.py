@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
+# person_follow.py — laptop YOLO brain: detects the person, decides drive commands, sends them to the car.
 """
 person_follow.py - laptop brain for the Human Following Robot.
 
 What it does:
   1. Connects to the car's video stream  (http://192.168.4.1:81/stream)
   2. Detects a person with YOLO (ultralytics, yolov8n - small and fast)
-  3. Decides: person left -> turn left, right -> turn right,
+  3. Decides: person left -> strafe left, right -> strafe right
+     (diagonal mecanum pairing, proven 20 Dec 2026; no turn-in-place),
      centre + far -> forward, centre + close -> stop, too close -> back
   4. Sends drive commands to the car  (http://192.168.4.1/cmd?d=F&s=200)
   The car itself still blocks unsafe moves with its ultrasonic sensors,
@@ -40,8 +42,8 @@ STREAM_URL = "http://192.168.4.1:81/stream"
 # ---- tuning (adjust after first real test) ----
 CENTRE_ZONE = 0.18     # person centre within +-18% of frame centre = centred
 TURN_ZONE = 0.35       # beyond +-35% the person is at the frame edge:
-                       # turn in place; between zones, arc (G/H) so the
-                       # car keeps moving forward while correcting
+                       # strafe sideways; between zones, diagonal (G/H)
+                       # so the car keeps moving forward while correcting
 CLOSE_FRAC = 0.75      # person taller than 75% of frame = too close, back up
 STOP_FRAC = 0.55       # taller than 55% = at following distance, stop
 FAR_FRAC = 0.30        # shorter than 30% = far, drive faster
@@ -114,14 +116,14 @@ def decide_explain(cx: float, height_frac: float,
                 # (arc toward the freer side) instead of sitting in
                 # the safety block forever.
                 if left > right + 15:
-                    return "E", SPEED_SLOW, "blocked ahead, reversing out left"
+                    return "Q", SPEED_SLOW, "blocked ahead, reversing out left"
                 if right > left + 15:
-                    return "Q", SPEED_SLOW, "blocked ahead, reversing out right"
+                    return "E", SPEED_SLOW, "blocked ahead, reversing out right"
                 return "B", SPEED_SLOW, "blocked ahead, reversing out"
             if left > right + 20:
-                return "G", SPEED_SLOW, "obstacle ahead, arcing left"
+                return "G", SPEED_SLOW, "obstacle ahead, diagonal left"
             if right > left + 20:
-                return "H", SPEED_SLOW, "obstacle ahead, arcing right"
+                return "H", SPEED_SLOW, "obstacle ahead, diagonal right"
             return "S", 0, "obstacle ahead, both sides tight"
     # Too close: back away. If the person is off-centre, reverse in
     # an arc that rotates the nose TOWARD them: the rear swings the
@@ -131,24 +133,24 @@ def decide_explain(cx: float, height_frac: float,
     # Q rotates the heading away from them.
     if have_dist and dist_cm < DIST_TOO_CLOSE:
         if offset < -CENTRE_ZONE:
-            return "E", SPEED_SLOW, "too close, reversing, nose left"
+            return "Q", SPEED_SLOW, "too close, reversing left"
         if offset > CENTRE_ZONE:
-            return "Q", SPEED_SLOW, "too close, reversing, nose right"
+            return "E", SPEED_SLOW, "too close, reversing right"
         return "B", SPEED_SLOW, "person too close (sensor)"
     if not have_dist and height_frac > CLOSE_FRAC:
         if offset < -CENTRE_ZONE:
-            return "E", SPEED_SLOW, "too close, reversing, nose left"
+            return "Q", SPEED_SLOW, "too close, reversing left"
         if offset > CENTRE_ZONE:
-            return "Q", SPEED_SLOW, "too close, reversing, nose right"
+            return "E", SPEED_SLOW, "too close, reversing right"
         return "B", SPEED_SLOW, "person too close (camera)"
     at_distance = (dist_cm <= DIST_STOP) if have_dist \
         else (height_frac > STOP_FRAC)
     if at_distance and abs(offset) > CENTRE_ZONE:
-        # Near + off-centre: reverse arc to fix position instead of
-        # stopping, turning in place, or arcing forward into them.
+        # Near + off-centre: strafe sideways toward the person
+        # (mecanum pairing) instead of stopping or driving into them.
         if offset < 0:
-            return "E", SPEED_SLOW, "near, reverse arc, nose left"
-        return "Q", SPEED_SLOW, "near, reverse arc, nose right"
+            return "L", SPEED_SLOW, "near, strafing left"
+        return "R", SPEED_SLOW, "near, strafing right"
     if abs(offset) > TURN_ZONE:
         # Proportional: the closer the person is to the centre zone,
         # the slower the turn, so the car does not overshoot and sweep
@@ -156,15 +158,15 @@ def decide_explain(cx: float, height_frac: float,
         frac = min((abs(offset) - TURN_ZONE) / (0.5 - TURN_ZONE), 1.0)
         speed = int(SPEED_TURN_SLOW + frac * (SPEED_TURN - SPEED_TURN_SLOW))
         side = "L" if offset < 0 else "R"
-        return side, speed, f"person at {'left' if offset < 0 else 'right'} edge"
+        return side, speed, f"person at {'left' if offset < 0 else 'right'} edge, strafing"
     if at_distance and abs(offset) <= CENTRE_ZONE:
         return "S", 0, "at following distance"
     far = (dist_cm > DIST_FAST) if have_dist else (height_frac < FAR_FRAC)
     speed = SPEED_FAST if far else SPEED_SLOW
     if offset < -CENTRE_ZONE:
-        return "G", speed, "arc forward-left"
+        return "G", speed, "diagonal forward-left"
     if offset > CENTRE_ZONE:
-        return "H", speed, "arc forward-right"
+        return "H", speed, "diagonal forward-right"
     return "F", speed, "following"
 
 

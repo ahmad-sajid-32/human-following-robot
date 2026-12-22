@@ -180,26 +180,25 @@ def test_quality_clear():
     f = (rng.rand(60, 80, 3) * 255).astype("uint8")
     assert image_quality(f, _gray(f))[0] == "clear"
 
-def test_too_close_left_reverses_nose_left():
-    # person left + too close: E swings the rear right so the nose
-    # rotates left, keeping the person centred (simulator-verified)
-    assert decide(0.30, 0.9)[0] == "E"
-def test_too_close_right_reverses_nose_right():
-    assert decide(0.70, 0.9)[0] == "Q"
+def test_too_close_left_reverses_left():
+    # diagonal mecanum map (20 Dec 2026): Q = back + strafe left
+    assert decide(0.30, 0.9)[0] == "Q"
+def test_too_close_right_reverses_right():
+    assert decide(0.70, 0.9)[0] == "E"
 
 if __name__ == "__main__":
     for fn in [v for k, v in sorted(globals().items()) if k.startswith("test_")]:
         fn(); print("PASS", fn.__name__)
 
 
-def test_near_offcentre_reverses_arc_not_stop():
+def test_near_offcentre_strafes_not_stop():
     from person_follow import decide_explain
-    assert decide_explain(0.30, 0.65, 45, None)[0] == "E"
-    assert decide_explain(0.70, 0.65, 45, None)[0] == "Q"
+    assert decide_explain(0.30, 0.65, 45, None)[0] == "L"
+    assert decide_explain(0.70, 0.65, 45, None)[0] == "R"
 
 def test_blocked_nose_reverses_out():
     from person_follow import decide_explain
-    assert decide_explain(0.5, 0.3, 10, {"F":10,"B":200,"L":200,"R":60})[0] == "E"
+    assert decide_explain(0.5, 0.3, 10, {"F":10,"B":200,"L":200,"R":60})[0] == "Q"  # reverse out toward freer left
     assert decide_explain(0.5, 0.3, 10, {"F":10,"B":200,"L":50,"R":55})[0] == "B"
 
 
