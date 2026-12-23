@@ -283,7 +283,7 @@ static esp_err_t cmd_handler(httpd_req_t *req) {
 static esp_err_t status_handler(httpd_req_t *req) {
   char body[1200];
   int n = snprintf(body, sizeof(body),
-    "{\"fw\":\"v2.3\",\"cam\":%s,\"camErr\":%d,\"psram\":%s,\"cmd\":\"%c\","
+    "{\"fw\":\"v2.4\",\"cam\":%s,\"camErr\":%d,\"psram\":%s,\"cmd\":\"%c\","
     "\"follow\":%s,\"snapshots\":%s,\"F\":%d,\"B\":%d,\"L\":%d,\"R\":%d,"
     "\"rawUs\":[%d,%d,%d,%d],\"rise\":[%lu,%lu,%lu,%lu],\"pings\":%lu,\"echoIdle\":[%d,%d],\"events\":[",
     cameraOk ? "true" : "false", cameraErr,
@@ -416,52 +416,69 @@ font-weight:600;cursor:pointer;margin-right:10px;touch-action:none;user-select:n
 .status p{color:var(--muted);font-size:14px;margin-top:6px}
 .col{display:flex;flex-direction:column;gap:16px}
 .row2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+
+@media(min-width:861px){
+body{height:100vh;overflow:hidden;padding:14px 20px;display:flex;flex-direction:column}
+header{width:100%;max-width:1400px;margin:0 auto 10px}
+.grid{width:100%;max-width:1400px;flex:1;min-height:0;align-items:stretch}
+.col{min-height:0}.col>*{flex:none}
+.camwrap{flex:1;min-height:0;display:flex;flex-direction:column}
+.camwrap .cambox{flex:1;min-height:0;position:relative}
+img.cam{height:100%;aspect-ratio:auto}
+.toggles{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.follow .state,#snapState{font-size:30px!important}
+.switch{width:84px;height:44px}.switch::after{width:32px;height:32px}
+.switch.on::after{left:46px}
+.pad{grid-template-columns:repeat(3,1fr);width:100%}
+.pad button{height:64px}
+.logcard{flex:1;min-height:0;display:flex;flex-direction:column}
+#eventLog{flex:1;min-height:0;overflow-y:auto}
+.status .main{font-size:20px}
+.sensstrip{display:grid;grid-template-columns:repeat(4,1fr);text-align:center}
+.sensstrip b{display:block;font-size:26px}
+}
+@media(max-width:860px){.toggles{display:grid;grid-template-columns:1fr;gap:16px}
+.sensstrip{display:grid;grid-template-columns:repeat(4,1fr);text-align:center}
+.sensstrip b{display:block;font-size:24px}}
 </style></head><body>
 <header><div><h1><svg width='30' height='30' viewBox='0 0 100 100' style='vertical-align:-6px;margin-right:8px'><path fill='#cc0000' d='M50 8 L92 22 L86 34 L56 26 L54 92 L46 92 L44 26 L14 34 L8 22 Z'/><path fill='#cc0000' d='M28 12 Q50 2 72 12 L70 18 Q50 10 30 18 Z'/></svg>Human Following Robot</h1>
 <div class='sub'>ESP32-CAM car dashboard</div></div>
 <div class='sub' id='conn'>connecting...</div></header>
 <div class='grid'>
 <div class='col'>
-<div class='card'><h2>Camera</h2><div style='position:relative'><img class='cam' id='cam'><canvas id='overlay' style='position:absolute;inset:0;width:100%;height:100%;pointer-events:none'></canvas></div>
-<span class='chip ok' id='camChip'>Camera</span>
-<span class='chip warn' id='stateChip'>Manual</span></div>
-<div style='display:flex;gap:20px;flex-wrap:wrap'>
+<div class='card status'><h2>Status</h2>
+<div class='main' id='statusMain'>Manual control</div>
+<p><span id='statusSub'>cmd S - sensors guarding</span> &middot; <span id='camChip'>Camera</span></p></div>
+<div class='card camwrap'><h2>Camera</h2><div class='cambox' style='position:relative'><img class='cam' id='cam'><canvas id='overlay' style='position:absolute;inset:0;width:100%;height:100%;pointer-events:none'></canvas></div></div>
+<div class='toggles'>
+<div class='card follow off' id='followCard'><h2>Follow mode</h2>
+<div class='switch' id='followSwitch'></div>
+<div class='state' id='followState'>OFF</div></div>
+<div class='card'><h2>Phone snapshots</h2>
+<div class='switch' id='snapSwitch' style='background:#e1e5ec'></div>
+<div class='state' id='snapState' style='font-size:32px;font-weight:800;color:#8a93a3'>OFF</div></div>
+</div></div>
+<div class='col'>
+<div class='card'><h2>Sensors (cm)</h2><div class='sensstrip'>
+<span>Ahead<b id='distF'>--</b></span><span>Back<b id='sB'>--</b></span>
+<span>Left<b id='sL'>--</b></span><span>Right<b id='sR'>--</b></span></div>
+<div class='bar'><i id='distBar' style='width:40%'></i></div></div>
+<div class='card'><h2>Controls</h2>
 <div class='pad' id='pad'>
 <button data-cmd='G'>&#8598;</button><button data-cmd='F' class='go'>&#8593;</button><button data-cmd='H'>&#8599;</button>
 <button data-cmd='L'>&#8592;</button><button data-cmd='S'>&#9632;</button><button data-cmd='R'>&#8594;</button>
 <button data-cmd='Q'>&#8601;</button><button data-cmd='B'>&#8595;</button><button data-cmd='E'>&#8600;</button>
 </div>
-<div style='flex:1;min-width:220px'>
-<h2 style='font-size:13px;text-transform:uppercase;letter-spacing:1.5px;color:var(--muted)'>Speed <span id='speedval'>200</span></h2>
+<h2 style='margin:14px 0 4px'>Speed <span id='speedval'>200</span></h2>
 <input type='range' id='speed' min='80' max='255' value='200'>
-<h2 style='font-size:13px;text-transform:uppercase;letter-spacing:1.5px;color:var(--muted);margin:14px 0 10px'>Channel test</h2>
+<h2 style='margin:10px 0'>Channel test</h2>
 <button class='testbtn' data-cmd='1'>Ch A</button>
 <button class='testbtn' data-cmd='2'>Ch B</button>
-<p style='color:var(--muted);font-size:13px;margin-top:14px'>
-Keys: W fwd, X reverse, A/D strafe, Q/E fwd diagonals, Z/C reverse diagonals. Release = stop. Manual press cancels follow. Firmware update: /update</p>
-</div></div></div>
-<div class='col'>
-<div class='card follow off' id='followCard'><h2>Follow mode</h2>
-<div class='switch' id='followSwitch'></div>
-<div class='state' id='followState'>OFF</div>
-<p>Car tracks the locked person (laptop YOLO brain).</p></div>
-<div class='row2'>
-<div class='card'><h2>Ahead</h2><span class='big' id='distF'>--</span>
-<span class='unit'>cm</span><div class='bar'><i id='distBar' style='width:40%'></i></div></div>
-<div class='card'><h2>Sensors</h2>
-<div class='srow'><span>Back</span><b id='sB'>--</b></div>
-<div class='srow'><span>Left</span><b id='sL'>--</b></div>
-<div class='srow'><span>Right</span><b id='sR'>--</b></div></div>
+<p style='color:var(--muted);font-size:13px;margin-top:12px'>
+Keys: W fwd, X reverse, A/D strafe, Q/E fwd diagonals, Z/C reverse diagonals. Release = stop. Manual press cancels follow. <a href='/camera'>Camera setup</a> &middot; <a href='/update'>Firmware update</a></p>
 </div>
-<div class='card'><h2>Phone snapshots</h2>
-<div class='switch' id='snapSwitch' style='background:#e1e5ec'></div>
-<div class='state' id='snapState' style='font-size:32px;font-weight:800;color:#8a93a3'>OFF</div>
-<p style='color:var(--muted);font-size:14px;margin-top:6px;clear:both'>Save a snapshot only when a phone (watched object) is first seen. No spam.</p></div>
-<div class='card'><h2>Event log</h2>
-<div id='eventLog' style='font-family:ui-monospace,monospace;font-size:13px;line-height:1.7;max-height:220px;overflow:auto'>no events yet</div></div>
-<div class='card status'><h2>Status</h2>
-<div class='main' id='statusMain'>Manual control</div>
-<p id='statusSub'>cmd S - sensors guarding</p></div>
+<div class='card logcard'><h2>Event log</h2>
+<div id='eventLog' style='font-family:ui-monospace,monospace;font-size:13px;line-height:1.7;overflow:auto'>no events yet</div></div>
 </div></div>
 <script>
 window.onerror=function(m,u,l){
@@ -495,7 +512,6 @@ function setFollow(on){followOn=on;
 document.getElementById('followSwitch').className='switch'+(on?' on':'');
 document.getElementById('followCard').className='card follow'+(on?'':' off');
 document.getElementById('followState').textContent=on?'ON':'OFF';
-document.getElementById('stateChip').textContent=on?'Following':'Manual';
 document.getElementById('statusMain').textContent=
 on?'Following person':'Manual control';}
 document.getElementById('followSwitch').onclick=function(){
@@ -547,7 +563,7 @@ setInterval(function(){
 fetch('/status').then(function(r){return r.json();}).then(function(j){
 document.getElementById('conn').textContent='connected';
 var f=document.getElementById('distF');f.textContent=fmt(j.F);
-f.className='big'+(j.F<15?' danger':'');
+f.className=j.F<15?'danger':'';
 document.getElementById('distBar').style.width=
 Math.min(100,j.F/3)+'%';
 document.getElementById('distBar').style.background=
