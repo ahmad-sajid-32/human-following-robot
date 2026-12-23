@@ -283,7 +283,7 @@ static esp_err_t cmd_handler(httpd_req_t *req) {
 static esp_err_t status_handler(httpd_req_t *req) {
   char body[1200];
   int n = snprintf(body, sizeof(body),
-    "{\"fw\":\"v2.4\",\"cam\":%s,\"camErr\":%d,\"psram\":%s,\"cmd\":\"%c\","
+    "{\"fw\":\"v2.5\",\"cam\":%s,\"camErr\":%d,\"psram\":%s,\"cmd\":\"%c\","
     "\"follow\":%s,\"snapshots\":%s,\"F\":%d,\"B\":%d,\"L\":%d,\"R\":%d,"
     "\"rawUs\":[%d,%d,%d,%d],\"rise\":[%lu,%lu,%lu,%lu],\"pings\":%lu,\"echoIdle\":[%d,%d],\"events\":[",
     cameraOk ? "true" : "false", cameraErr,
@@ -486,7 +486,7 @@ fetch('/sim/clientlog?m='+encodeURIComponent('DASH JS ERROR '+l+': '+m))
 .catch(function(){});};
 var timer=null,followOn=false,snapOn=false;
 var camEl=document.getElementById('cam');
-var rawStream='http://'+location.hostname+':'+(location.port=='8080'?'8080':'81')+'/stream';
+var rawStream='http://'+location.hostname+':'+(location.port=='8080'?'8080':'82')+'/stream';
 camEl.src=rawStream;
 function send(c){var s=document.getElementById('speed').value;
 fetch('/cmd?d='+c+'&s='+(c=='S'?0:s)+'&src=ui').catch(function(){});}
@@ -781,7 +781,7 @@ saved on the car (survives reboot). Stream serves one viewer: close the
 dashboard tab while tuning here. <a href='/'>Back to dashboard</a></p>
 <img id='cam'><div id='controls'></div>
 <script>
-document.getElementById('cam').src='http://'+location.hostname+':81/stream';
+document.getElementById('cam').src='http://'+location.hostname+':82/stream';
 var defs=[
 ['framesize','Resolution','select',{5:'QVGA 320x240',8:'VGA 640x480',9:'SVGA 800x600',10:'XGA 1024x768',11:'HD 1280x720',12:'SXGA 1280x1024',13:'UXGA 1600x1200'}],
 ['quality','Quality (lower=better)','range',4,63],
@@ -863,6 +863,18 @@ void startServer() {
   if (httpd_start(&streamServer, &streamConfig) != ESP_OK) return;
   httpd_uri_t stream = {"/stream", HTTP_GET, stream_handler, NULL};
   httpd_register_uri_handler(streamServer, &stream);
+
+  // Server 3 (port 82): second stream viewer (dashboard / camera page).
+  // esp_http_server runs ONE handler at a time per server, and the
+  // stream handler loops forever, so dashboard and laptop follower
+  // raced for the single :81 slot (23 Dec 2026). Follower keeps :81,
+  // browser pages use :82; both grab frames from the same camera.
+  httpd_config_t stream2Config = HTTPD_DEFAULT_CONFIG();
+  stream2Config.server_port = 82;
+  stream2Config.ctrl_port = 32770;
+  httpd_handle_t stream2Server = NULL;
+  if (httpd_start(&stream2Server, &stream2Config) == ESP_OK)
+    httpd_register_uri_handler(stream2Server, &stream);
 }
 
 // ---------------- setup / loop ----------------
