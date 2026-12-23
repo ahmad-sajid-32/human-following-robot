@@ -55,7 +55,8 @@ const char *AP_SSID = "HumanFollowingRobot";
 const char *AP_PASS = "followme123";        // change if you like
 
 const int PIN_IN1 = 14, PIN_IN2 = 15;       // L298N channel A
-const int PIN_IN3 = 13, PIN_IN4 = 4;        // L298N channel B
+const int PIN_IN3 = 13, PIN_IN4 = 4;        // L298N channel B (IO4 also drives camera flash LED)
+const int PIN_LED = 33;                     // onboard red LED, active LOW
 const int PIN_TRIG_A = 1, PIN_TRIG_B = 12;
 const int PIN_ECHO_1 = 2, PIN_ECHO_2 = 3;
 
@@ -128,6 +129,10 @@ void setChannel(int pinA, int pinB, int speed) {
 }
 
 void applyDrive() {
+  // Board LED on for EVERY movement command, off on stop (Ahmad,
+  // 23 Dec 2026). The white flash LED is wired to IO4 = motor IN4,
+  // so it still follows channel B direction; that is hardware.
+  digitalWrite(PIN_LED, currentCmd == 'S' ? HIGH : LOW);
   int s = currentSpeed;
   int chanA = 0, chanB = 0;   // the two L298N channels
   // Channel-identification test (status page): run one channel alone and
@@ -283,7 +288,7 @@ static esp_err_t cmd_handler(httpd_req_t *req) {
 static esp_err_t status_handler(httpd_req_t *req) {
   char body[1200];
   int n = snprintf(body, sizeof(body),
-    "{\"fw\":\"v2.5\",\"cam\":%s,\"camErr\":%d,\"psram\":%s,\"cmd\":\"%c\","
+    "{\"fw\":\"v2.6\",\"cam\":%s,\"camErr\":%d,\"psram\":%s,\"cmd\":\"%c\","
     "\"follow\":%s,\"snapshots\":%s,\"F\":%d,\"B\":%d,\"L\":%d,\"R\":%d,"
     "\"rawUs\":[%d,%d,%d,%d],\"rise\":[%lu,%lu,%lu,%lu],\"pings\":%lu,\"echoIdle\":[%d,%d],\"events\":[",
     cameraOk ? "true" : "false", cameraErr,
@@ -884,6 +889,7 @@ void setup() {
   // Explicit LEDC channels 2-5: channel 0 / timer 0 belong to the camera
   // clock (XCLK) below, so motors must not grab them first.
   for (int i = 0; i < 4; i++) { ledcAttachChannel(motorPins[i], 20000, 8, i + 2); ledcWrite(motorPins[i], 0); }
+  pinMode(PIN_LED, OUTPUT); digitalWrite(PIN_LED, HIGH);
   pinMode(PIN_TRIG_A, OUTPUT); digitalWrite(PIN_TRIG_A, LOW);
   pinMode(PIN_TRIG_B, OUTPUT); digitalWrite(PIN_TRIG_B, LOW);
   pinMode(PIN_ECHO_1, INPUT_PULLDOWN);
