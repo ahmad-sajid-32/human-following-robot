@@ -283,7 +283,7 @@ static esp_err_t cmd_handler(httpd_req_t *req) {
 static esp_err_t status_handler(httpd_req_t *req) {
   char body[1200];
   int n = snprintf(body, sizeof(body),
-    "{\"fw\":\"v2.2-cam\",\"cam\":%s,\"camErr\":%d,\"psram\":%s,\"cmd\":\"%c\","
+    "{\"fw\":\"v2.3\",\"cam\":%s,\"camErr\":%d,\"psram\":%s,\"cmd\":\"%c\","
     "\"follow\":%s,\"snapshots\":%s,\"F\":%d,\"B\":%d,\"L\":%d,\"R\":%d,"
     "\"rawUs\":[%d,%d,%d,%d],\"rise\":[%lu,%lu,%lu,%lu],\"pings\":%lu,\"echoIdle\":[%d,%d],\"events\":[",
     cameraOk ? "true" : "false", cameraErr,
@@ -810,6 +810,7 @@ static esp_err_t camera_page_handler(httpd_req_t *req) {
 void startServer() {
   // Server 1 (port 80): status page + drive commands. Must stay responsive.
   httpd_config_t config = HTTPD_DEFAULT_CONFIG();
+  config.max_uri_handlers = 16;  // default 8 silently drops /camera etc.
   config.server_port = 80;
   config.ctrl_port = 32768;
   httpd_handle_t server = NULL;
@@ -898,6 +899,11 @@ void setup() {
   // fails, WiFi + sensors + motors below still start, so the channel
   // test can proceed and we get an error code instead of silence.
   cameraErr = (int)esp_camera_init(&config);
+  if (cameraErr != ESP_OK) {  // one clean retry (power/ribbon transients)
+    esp_camera_deinit();
+    delay(300);
+    cameraErr = (int)esp_camera_init(&config);
+  }
   cameraOk = (cameraErr == ESP_OK);
   if (cameraOk) {
     // Camera is mounted upside down in the roof: flip the image in
