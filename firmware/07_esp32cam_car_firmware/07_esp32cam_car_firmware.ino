@@ -134,6 +134,13 @@ void applyDrive() {
   // watch which two wheels spin. Works whatever the pairing is.
   if (currentCmd == '1') { setChannel(PIN_IN1, PIN_IN2, s); setChannel(PIN_IN3, PIN_IN4, 0); return; }
   if (currentCmd == '2') { setChannel(PIN_IN1, PIN_IN2, 0); setChannel(PIN_IN3, PIN_IN4, s); return; }
+  // Raw channel-pattern test (Ahmad, 24 Dec 2026): every sign
+  // combination of the two channels, bypassing the drive table, so
+  // each physical movement can be observed and mapped from evidence.
+  if (currentCmd == 'a') { setChannel(PIN_IN1, PIN_IN2, s);  setChannel(PIN_IN3, PIN_IN4, s);  return; }  // A+ B+
+  if (currentCmd == 'b') { setChannel(PIN_IN1, PIN_IN2, s);  setChannel(PIN_IN3, PIN_IN4, -s); return; }  // A+ B-
+  if (currentCmd == 'c') { setChannel(PIN_IN1, PIN_IN2, -s); setChannel(PIN_IN3, PIN_IN4, s);  return; }  // A- B+
+  if (currentCmd == 'd') { setChannel(PIN_IN1, PIN_IN2, -s); setChannel(PIN_IN3, PIN_IN4, -s); return; }  // A- B-
 
   if (PAIRING == PAIRING_FRONT_REAR) {
     // A = rear pair, B = front pair. Only straight-line motion exists;
@@ -283,7 +290,7 @@ static esp_err_t cmd_handler(httpd_req_t *req) {
 static esp_err_t status_handler(httpd_req_t *req) {
   char body[1200];
   int n = snprintf(body, sizeof(body),
-    "{\"fw\":\"v2.5\",\"cam\":%s,\"camErr\":%d,\"psram\":%s,\"cmd\":\"%c\","
+    "{\"fw\":\"v2.6-pattern\",\"cam\":%s,\"camErr\":%d,\"psram\":%s,\"cmd\":\"%c\","
     "\"follow\":%s,\"snapshots\":%s,\"F\":%d,\"B\":%d,\"L\":%d,\"R\":%d,"
     "\"rawUs\":[%d,%d,%d,%d],\"rise\":[%lu,%lu,%lu,%lu],\"pings\":%lu,\"echoIdle\":[%d,%d],\"events\":[",
     cameraOk ? "true" : "false", cameraErr,
@@ -474,6 +481,15 @@ img.cam{height:100%;aspect-ratio:auto}
 <h2 style='margin:10px 0'>Channel test</h2>
 <button class='testbtn' data-cmd='1'>Ch A</button>
 <button class='testbtn' data-cmd='2'>Ch B</button>
+<h2 style='margin:10px 0'>Pattern test</h2>
+<div class='testrow'>
+<button class='testbtn' data-cmd='a'>A+ B+</button>
+<button class='testbtn' data-cmd='b'>A+ B-</button>
+</div>
+<div class='testrow' style='margin-top:8px'>
+<button class='testbtn' data-cmd='c'>A- B+</button>
+<button class='testbtn' data-cmd='d'>A- B-</button>
+</div>
 <p style='color:var(--muted);font-size:13px;margin-top:12px'>
 Keys: W fwd, X reverse, A/D strafe, Q/E fwd diagonals, Z/C reverse diagonals. Release = stop. Manual press cancels follow. <a href='/camera'>Camera setup</a> &middot; <a href='/update'>Firmware update</a></p>
 </div>
