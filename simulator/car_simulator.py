@@ -105,11 +105,12 @@ class Car:
             table = {"F": (s, s), "G": (s, s), "H": (s, s), "B": (-s, -s),
                      "Q": (-s, -s), "E": (-s, -s)}
         elif self.pairing == "DIAGONAL":
-            # Proven real-car map: F=A-,B+ B=A+,B- L=A+,B+ R=A-,B-
-            table = {"F": (-s, s), "B": (s, -s), "L": (s, s),
-                     "R": (-s, -s), "G": (-(s // 2), s),
-                     "H": (-s, s // 2), "Q": (s, -(s // 2)),
-                     "E": (s // 2, -s)}
+            # Proven real-car map (pattern test 24 Dec 2026):
+            # F=A+,B- B=A-,B+ L=A-,B- R=A+,B+
+            table = {"F": (s, -s), "B": (-s, s), "L": (-s, -s),
+                     "R": (s, s), "G": (0, -s),
+                     "H": (s, 0), "Q": (-s, 0),
+                     "E": (0, s)}
         else:  # LEFT_RIGHT tank steering; G/H forward arcs, Q/E reverse arcs
             table = {"F": (s, s), "B": (-s, -s), "L": (-s, s),
                      "R": (s, -s), "G": (s // 2, s), "H": (s, s // 2),

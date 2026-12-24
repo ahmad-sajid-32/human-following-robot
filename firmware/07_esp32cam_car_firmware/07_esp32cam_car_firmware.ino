@@ -151,20 +151,19 @@ void applyDrive() {
       default:                      chanA = 0;  chanB = 0;  break;  // L/R/S
     }
   } else if (PAIRING == PAIRING_DIAGONAL) {
-    // PROVEN map (Ahmad manual test, 20 Dec 2026): the old tank table
-    // rotated every direction 90 degrees. True channel signs:
-    //   Forward A-,B+ | Back A+,B- | StrafeL A+,B+ | StrafeR A-,B-
-    // Diagonals blend forward/back with strafe at half strength.
-    // Turn-in-place is impossible with one L298N diagonal pairing.
+    // PROVEN map (Ahmad pattern test, 24 Dec 2026):
+    //   A+B- forward | A-B+ back | A-B- left | A+B+ right
+    // Diagonals are the average of the two neighbouring patterns,
+    // which leaves one channel driving alone.
     switch (currentCmd) {
-      case 'F': chanA = -s;     chanB = s;      break;  // forward
-      case 'B': chanA = s;      chanB = -s;     break;  // back
-      case 'L': chanA = s;      chanB = s;      break;  // strafe left
-      case 'R': chanA = -s;     chanB = -s;     break;  // strafe right
-      case 'G': chanA = -s / 2; chanB = s;      break;  // fwd + left
-      case 'H': chanA = -s;     chanB = s / 2;  break;  // fwd + right
-      case 'Q': chanA = s;      chanB = -s / 2; break;  // back + left
-      case 'E': chanA = s / 2;  chanB = -s;     break;  // back + right
+      case 'F': chanA = s;  chanB = -s; break;  // forward
+      case 'B': chanA = -s; chanB = s;  break;  // back
+      case 'L': chanA = -s; chanB = -s; break;  // left
+      case 'R': chanA = s;  chanB = s;  break;  // right
+      case 'G': chanA = 0;  chanB = -s; break;  // fwd + left
+      case 'H': chanA = s;  chanB = 0;  break;  // fwd + right
+      case 'Q': chanA = -s; chanB = 0;  break;  // back + left
+      case 'E': chanA = 0;  chanB = s;  break;  // back + right
       default:  chanA = 0;      chanB = 0;      break;
     }
   } else {  // PAIRING_LEFT_RIGHT: A = left side, B = right side (tank)
@@ -290,7 +289,7 @@ static esp_err_t cmd_handler(httpd_req_t *req) {
 static esp_err_t status_handler(httpd_req_t *req) {
   char body[1200];
   int n = snprintf(body, sizeof(body),
-    "{\"fw\":\"v2.6-pattern\",\"cam\":%s,\"camErr\":%d,\"psram\":%s,\"cmd\":\"%c\","
+    "{\"fw\":\"v2.7\",\"cam\":%s,\"camErr\":%d,\"psram\":%s,\"cmd\":\"%c\","
     "\"follow\":%s,\"snapshots\":%s,\"F\":%d,\"B\":%d,\"L\":%d,\"R\":%d,"
     "\"rawUs\":[%d,%d,%d,%d],\"rise\":[%lu,%lu,%lu,%lu],\"pings\":%lu,\"echoIdle\":[%d,%d],\"events\":[",
     cameraOk ? "true" : "false", cameraErr,
