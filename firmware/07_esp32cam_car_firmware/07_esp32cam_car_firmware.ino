@@ -299,7 +299,7 @@ static esp_err_t cmd_handler(httpd_req_t *req) {
 static esp_err_t status_handler(httpd_req_t *req) {
   char body[1200];
   int n = snprintf(body, sizeof(body),
-    "{\"fw\":\"v2.8\",\"cam\":%s,\"camErr\":%d,\"psram\":%s,\"cmd\":\"%c\","
+    "{\"fw\":\"v2.9-clean\",\"cam\":%s,\"camErr\":%d,\"psram\":%s,\"cmd\":\"%c\","
     "\"follow\":%s,\"snapshots\":%s,\"F\":%d,\"B\":%d,\"L\":%d,\"R\":%d,"
     "\"rawUs\":[%d,%d,%d,%d],\"rise\":[%lu,%lu,%lu,%lu],\"pings\":%lu,\"echoIdle\":[%d,%d],\"snap\":%d,\"events\":[",
     cameraOk ? "true" : "false", cameraErr,
@@ -483,13 +483,13 @@ img.cam{height:100%;aspect-ratio:auto}
 .sensstrip b{display:block;font-size:24px}}
 </style></head><body>
 <header><div><h1><svg width='30' height='30' viewBox='0 0 100 100' style='vertical-align:-6px;margin-right:8px'><path fill='#cc0000' d='M50 8 L92 22 L86 34 L56 26 L54 92 L46 92 L44 26 L14 34 L8 22 Z'/><path fill='#cc0000' d='M28 12 Q50 2 72 12 L70 18 Q50 10 30 18 Z'/></svg>Human Following Robot</h1>
-<div class='sub'>ESP32-CAM car dashboard</div></div>
+</div>
 <div class='sub' id='conn'>connecting...</div></header>
 <div class='grid'>
 <div class='col'>
 <div class='card status'><h2>Status</h2>
 <div class='main' id='statusMain'>Manual control</div>
-<p><span id='statusSub'>cmd S - sensors guarding</span> &middot; <span id='camChip'>Camera</span></p></div>
+</div>
 <div class='card camwrap'><h2>Camera</h2><div class='cambox' style='position:relative'><img class='cam' id='cam'><canvas id='overlay' style='position:absolute;inset:0;width:100%;height:100%;pointer-events:none'></canvas></div></div>
 <div class='toggles'>
 <div class='card follow off' id='followCard'><h2>Follow mode</h2>
@@ -501,10 +501,6 @@ img.cam{height:100%;aspect-ratio:auto}
 <img id='snapImg' style='display:none;width:100%;border-radius:8px;margin-top:8px'></div>
 </div></div>
 <div class='col'>
-<div class='card'><h2>Sensors (cm)</h2><div class='sensstrip'>
-<span>Ahead<b id='distF'>--</b></span><span>Back<b id='sB'>--</b></span>
-<span>Left<b id='sL'>--</b></span><span>Right<b id='sR'>--</b></span></div>
-<div class='bar'><i id='distBar' style='width:40%'></i></div></div>
 <div class='card'><h2>Controls</h2>
 <div class='pad' id='pad'>
 <button data-cmd='G'>&#8598;</button><button data-cmd='F' class='go'>&#8593;</button><button data-cmd='H'>&#8599;</button>
@@ -513,23 +509,7 @@ img.cam{height:100%;aspect-ratio:auto}
 </div>
 <h2 style='margin:14px 0 4px'>Speed <span id='speedval'>200</span></h2>
 <input type='range' id='speed' min='80' max='255' value='200'>
-<h2 style='margin:10px 0'>Channel test</h2>
-<button class='testbtn' data-cmd='1'>Ch A</button>
-<button class='testbtn' data-cmd='2'>Ch B</button>
-<h2 style='margin:10px 0'>Pattern test</h2>
-<div class='testrow'>
-<button class='testbtn' data-cmd='a'>A+ B+</button>
-<button class='testbtn' data-cmd='b'>A+ B-</button>
 </div>
-<div class='testrow' style='margin-top:8px'>
-<button class='testbtn' data-cmd='c'>A- B+</button>
-<button class='testbtn' data-cmd='d'>A- B-</button>
-</div>
-<p style='color:var(--muted);font-size:13px;margin-top:12px'>
-Keys: W fwd, X reverse, A/D strafe, Q/E fwd diagonals, Z/C reverse diagonals. Release = stop. Manual press cancels follow. <a href='/camera'>Camera setup</a> &middot; <a href='/update'>Firmware update</a></p>
-</div>
-<div class='card logcard'><h2>Event log</h2>
-<div id='eventLog' style='font-family:ui-monospace,monospace;font-size:13px;line-height:1.7;overflow:auto'>no events yet</div></div>
 </div></div>
 <script>
 window.onerror=function(m,u,l){
@@ -613,25 +593,14 @@ function fmt(v){return v>=999?'--':v;}
 setInterval(function(){
 fetch('/status').then(function(r){return r.json();}).then(function(j){
 document.getElementById('conn').textContent='connected';
-var f=document.getElementById('distF');f.textContent=fmt(j.F);
-f.className=j.F<15?'danger':'';
-document.getElementById('distBar').style.width=
+var f=f.className=j.F<15?'danger':'';
 Math.min(100,j.F/3)+'%';
-document.getElementById('distBar').style.background=
 j.F<15?'var(--danger)':(j.F<40?'#eab308':'var(--ok)');
-document.getElementById('sB').textContent=fmt(j.B);
-document.getElementById('sL').textContent=fmt(j.L);
-document.getElementById('sR').textContent=fmt(j.R);
-document.getElementById('sR').className=j.R<15?'danger':'';
-document.getElementById('camChip').textContent=
 j.cam?'Camera OK':'Camera error';
-document.getElementById('statusSub').textContent=
 'cmd '+j.cmd+' - sensors guarding';
 if(typeof j.follow!=='undefined'&&j.follow!==followOn)setFollow(j.follow);
 if(typeof j.snapshots!=='undefined'&&j.snapshots!==snapOn)setSnap(j.snapshots);
 if(j.snap&&j.snap!==snapSeen){snapSeen=j.snap;var si=document.getElementById('snapImg');si.src='/snapshot.jpg?t='+j.snap;si.style.display='block';}
-if(j.events)document.getElementById('eventLog').innerHTML=
-j.events.map(function(e){return '<div>'+e+'</div>';}).join('')||'no events yet';
 }).catch(function(){
 document.getElementById('conn').textContent='no link';});
 },500);
