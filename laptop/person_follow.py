@@ -52,10 +52,16 @@ logging.basicConfig(level=logging.INFO,
                     datefmt="%H:%M:%S")
 log = logging.getLogger("follow")
 
-SPEED_SLOW = 170       # PWM 0..255 (motors are weak ~2V: keep speeds high)
-SPEED_FAST = 255
-SPEED_TURN = 220
-SPEED_TURN_SLOW = 150  # turn speed just outside the centre zone
+# Slow range (Ahmad, 24 Dec 2026): fps is low, so a fast car leaves
+# the frame before the laptop processes the next one. 100-150 band.
+SPEED_SLOW = 110       # PWM 0..255
+SPEED_FAST = 150
+SPEED_TURN = 140
+SPEED_TURN_SLOW = 100  # turn speed just outside the centre zone
+# Sensors are NOT trusted until fixed (Ahmad, 24 Dec 2026): readings
+# are noise/dead, so decisions use camera box height only. Flip to
+# True once sensors prove out on battery power.
+USE_SENSORS = False
 CMD_EVERY = 0.15       # seconds between commands (car watchdog is 0.6s)
 
 
@@ -72,6 +78,20 @@ DIST_TOO_CLOSE = 30     # back away
 DIST_STOP = 55          # at following distance: stop
 DIST_FAST = 110         # beyond this: drive fast
 FRONT_BLOCK_CM = 18     # sensor this close + person far = obstacle
+
+
+def post_snapshot(frame, label):
+    """Upload snapshot JPEG to the car so the dashboard can show it."""
+    try:
+        import cv2
+        ok, buf = cv2.imencode(".jpg", frame,
+                               [cv2.IMWRITE_JPEG_QUALITY, 70])
+        if ok:
+            requests.post(f"{CAR}/snapshot_upload", data=buf.tobytes(),
+                          headers={"Content-Type": "image/jpeg"},
+                          timeout=2)
+    except Exception:
+        pass
 
 
 def post_event(msg):
@@ -197,7 +217,7 @@ def visibility_score(gray) -> float:
 
 
 FOG_THRESHOLD = 120.0   # legacy blur threshold (see fog_index)
-FOG_SPEED_CAP = 170
+FOG_SPEED_CAP = 120
 
 
 def fog_index(frame_bgr) -> float:
@@ -240,7 +260,7 @@ def shake_score(prev_gray, gray) -> float:
 
 
 SHAKE_THRESHOLD = 28.0
-SHAKE_SPEED_CAP = 160
+SHAKE_SPEED_CAP = 115
 
 
 def pothole_reaction(boxes, sensors=None):
@@ -818,6 +838,7 @@ def main() -> None:
                         cv2.imwrite(
                             f"snapshots/{time.strftime('%H%M%S')}"
                             f"_{COCO_NAMES[cls]}_found.jpg", frame)
+                        post_snapshot(frame, COCO_NAMES[cls])
                         post_event(f"{COCO_NAMES[cls]} spotted - snapshot saved")
                     cv2.rectangle(frame, (int(x1), int(y1)),
                                   (int(x2), int(y2)), (255, 0, 255), 2)
@@ -876,7 +897,9 @@ def main() -> None:
                                     [8, 8, 8], [0, 256] * 3).flatten()
                 target_hist = (hist / (hist.sum() + 1e-9)).tolist()
             cmd, speed, reason = decide_explain(
-                cx, height_frac, sensors.front(), sensors.distances)
+                cx, height_frac,
+                sensors.front() if USE_SENSORS else None,
+                sensors.distances if USE_SENSORS else None)
             stuck_cmd, _sp, reason = stuck.update(
                 cmd, reason, height_frac, sensors.front())
             if stuck_cmd == "S" and cmd != "S":

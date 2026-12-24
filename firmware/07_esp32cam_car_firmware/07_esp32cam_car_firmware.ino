@@ -106,6 +106,12 @@ bool psramOk = false;
 char currentCmd = 'S';
 bool followMode = false;
 bool snapshotsMode = false;   // dashboard phone-snapshot toggle
+// Latest snapshot uploaded by the laptop (phone spotted), kept in
+// PSRAM and served to the dashboard (Ahmad, 24 Dec 2026).
+static uint8_t* snapBuf = nullptr;
+static size_t snapLen = 0;
+static int snapCount = 0;
+#define SNAP_MAX 262144
 // Small event ring for the dashboard log (ESP32 RAM is precious).
 static char eventLog[8][72];
 static int eventHead = 0;
@@ -181,12 +187,16 @@ void applyDrive() {
   }
   // Safety override: sensors beat the laptop, always. Guard by the
   // commanded direction (channel signs no longer mean fwd/back).
+  // DISABLED until sensors are fixed (Ahmad, 24 Dec 2026): readings
+  // are noise/dead and must not block movement.
+  if (false) {
   if ((currentCmd == 'F' || currentCmd == 'G' || currentCmd == 'H')
       && distF < FRONT_STOP_CM) { chanA = 0; chanB = 0; }
   if ((currentCmd == 'B' || currentCmd == 'Q' || currentCmd == 'E')
       && distB < BACK_STOP_CM) { chanA = 0; chanB = 0; }
   if (currentCmd == 'L' && distL < FRONT_STOP_CM) { chanA = 0; chanB = 0; }
   if (currentCmd == 'R' && distR < FRONT_STOP_CM) { chanA = 0; chanB = 0; }
+  }
   setChannel(PIN_IN1, PIN_IN2, chanA);
   setChannel(PIN_IN3, PIN_IN4, chanB);
 }
@@ -289,9 +299,9 @@ static esp_err_t cmd_handler(httpd_req_t *req) {
 static esp_err_t status_handler(httpd_req_t *req) {
   char body[1200];
   int n = snprintf(body, sizeof(body),
-    "{\"fw\":\"v2.7\",\"cam\":%s,\"camErr\":%d,\"psram\":%s,\"cmd\":\"%c\","
+    "{\"fw\":\"v2.8\",\"cam\":%s,\"camErr\":%d,\"psram\":%s,\"cmd\":\"%c\","
     "\"follow\":%s,\"snapshots\":%s,\"F\":%d,\"B\":%d,\"L\":%d,\"R\":%d,"
-    "\"rawUs\":[%d,%d,%d,%d],\"rise\":[%lu,%lu,%lu,%lu],\"pings\":%lu,\"echoIdle\":[%d,%d],\"events\":[",
+    "\"rawUs\":[%d,%d,%d,%d],\"rise\":[%lu,%lu,%lu,%lu],\"pings\":%lu,\"echoIdle\":[%d,%d],\"snap\":%d,\"events\":[",
     cameraOk ? "true" : "false", cameraErr,
     psramOk ? "true" : "false", currentCmd,
     followMode ? "true" : "false",
@@ -299,7 +309,7 @@ static esp_err_t status_handler(httpd_req_t *req) {
     distF, distB, distL, distR,
     rawUs[0], rawUs[1], rawUs[2], rawUs[3],
     riseCount[0], riseCount[1], riseCount[2], riseCount[3],
-    pingCount, digitalRead(PIN_ECHO_1), digitalRead(PIN_ECHO_2));
+    pingCount, digitalRead(PIN_ECHO_1), digitalRead(PIN_ECHO_2), snapCount);
   int count = eventHead < 8 ? eventHead : 8;
   for (int i = 0; i < count; i++) {
     const char *e = eventLog[(eventHead - 1 - i) % 8];
@@ -338,6 +348,31 @@ static esp_err_t snapshots_handler(httpd_req_t *req) {
   logEvent(snapshotsMode ? "phone snapshots ON" : "phone snapshots off");
   httpd_resp_set_type(req, "application/json");
   return httpd_resp_send(req, "{}", HTTPD_RESP_USE_STRLEN);
+}
+
+static esp_err_t snapshot_upload_handler(httpd_req_t *req) {
+  if (!snapBuf) snapBuf = (uint8_t*)ps_malloc(SNAP_MAX);
+  if (!snapBuf || req->content_len > SNAP_MAX) {
+    httpd_resp_send_500(req); return ESP_FAIL;
+  }
+  size_t got = 0;
+  while (got < (size_t)req->content_len) {
+    int r = httpd_req_recv(req, (char*)snapBuf + got,
+                           req->content_len - got);
+    if (r <= 0) { httpd_resp_send_500(req); return ESP_FAIL; }
+    got += r;
+  }
+  snapLen = got; snapCount++;
+  httpd_resp_sendstr(req, "ok");
+  return ESP_OK;
+}
+static esp_err_t snapshot_jpg_handler(httpd_req_t *req) {
+  if (!snapBuf || snapLen == 0) {
+    httpd_resp_send_404(req); return ESP_OK;
+  }
+  httpd_resp_set_type(req, "image/jpeg");
+  httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+  return httpd_resp_send(req, (const char*)snapBuf, snapLen);
 }
 
 // GET /event?m=text  laptop posts dashboard log events (phone spotted).
@@ -462,7 +497,8 @@ img.cam{height:100%;aspect-ratio:auto}
 <div class='state' id='followState'>OFF</div></div>
 <div class='card'><h2>Phone snapshots</h2>
 <div class='switch' id='snapSwitch' style='background:#e1e5ec'></div>
-<div class='state' id='snapState' style='font-size:32px;font-weight:800;color:#8a93a3'>OFF</div></div>
+<div class='state' id='snapState' style='font-size:32px;font-weight:800;color:#8a93a3'>OFF</div>
+<img id='snapImg' style='display:none;width:100%;border-radius:8px;margin-top:8px'></div>
 </div></div>
 <div class='col'>
 <div class='card'><h2>Sensors (cm)</h2><div class='sensstrip'>
@@ -499,7 +535,7 @@ Keys: W fwd, X reverse, A/D strafe, Q/E fwd diagonals, Z/C reverse diagonals. Re
 window.onerror=function(m,u,l){
 fetch('/sim/clientlog?m='+encodeURIComponent('DASH JS ERROR '+l+': '+m))
 .catch(function(){});};
-var timer=null,followOn=false,snapOn=false;
+var timer=null,followOn=false,snapOn=false,snapSeen=0;
 var camEl=document.getElementById('cam');
 var rawStream='http://'+location.hostname+':'+(location.port=='8080'?'8080':'82')+'/stream';
 camEl.src=rawStream;
@@ -593,6 +629,7 @@ document.getElementById('statusSub').textContent=
 'cmd '+j.cmd+' - sensors guarding';
 if(typeof j.follow!=='undefined'&&j.follow!==followOn)setFollow(j.follow);
 if(typeof j.snapshots!=='undefined'&&j.snapshots!==snapOn)setSnap(j.snapshots);
+if(j.snap&&j.snap!==snapSeen){snapSeen=j.snap;var si=document.getElementById('snapImg');si.src='/snapshot.jpg?t='+j.snap;si.style.display='block';}
 if(j.events)document.getElementById('eventLog').innerHTML=
 j.events.map(function(e){return '<div>'+e+'</div>';}).join('')||'no events yet';
 }).catch(function(){
@@ -863,6 +900,10 @@ void startServer() {
   httpd_register_uri_handler(server, &follow);
   httpd_register_uri_handler(server, &snaps);
   httpd_register_uri_handler(server, &event);
+  httpd_uri_t snapUp = {"/snapshot_upload", HTTP_POST, snapshot_upload_handler, NULL};
+  httpd_register_uri_handler(server, &snapUp);
+  httpd_uri_t snapJpg = {"/snapshot.jpg", HTTP_GET, snapshot_jpg_handler, NULL};
+  httpd_register_uri_handler(server, &snapJpg);
   httpd_register_uri_handler(server, &updPage);
   httpd_register_uri_handler(server, &updPost);
   httpd_register_uri_handler(server, &camPage);
