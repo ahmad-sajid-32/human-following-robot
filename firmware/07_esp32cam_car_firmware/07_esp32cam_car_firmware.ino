@@ -299,7 +299,7 @@ static esp_err_t cmd_handler(httpd_req_t *req) {
 static esp_err_t status_handler(httpd_req_t *req) {
   char body[1200];
   int n = snprintf(body, sizeof(body),
-    "{\"fw\":\"v2.9-clean\",\"cam\":%s,\"camErr\":%d,\"psram\":%s,\"cmd\":\"%c\","
+    "{\"fw\":\"v3.0\",\"cam\":%s,\"camErr\":%d,\"psram\":%s,\"cmd\":\"%c\","
     "\"follow\":%s,\"snapshots\":%s,\"F\":%d,\"B\":%d,\"L\":%d,\"R\":%d,"
     "\"rawUs\":[%d,%d,%d,%d],\"rise\":[%lu,%lu,%lu,%lu],\"pings\":%lu,\"echoIdle\":[%d,%d],\"snap\":%d,\"events\":[",
     cameraOk ? "true" : "false", cameraErr,
@@ -348,6 +348,43 @@ static esp_err_t snapshots_handler(httpd_req_t *req) {
   logEvent(snapshotsMode ? "phone snapshots ON" : "phone snapshots off");
   httpd_resp_set_type(req, "application/json");
   return httpd_resp_send(req, "{}", HTTPD_RESP_USE_STRLEN);
+}
+
+// WiFi station setup (Ahmad, 24 Dec 2026): car also joins home WiFi
+// or phone hotspot as a normal device, AP stays as fallback.
+static esp_err_t wifi_handler(httpd_req_t *req) {
+  char query[256] = {0};
+  if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK) {
+    char ssid[64] = {0}, pass[64] = {0};
+    if (httpd_query_key_value(query, "ssid", ssid, sizeof(ssid)) == ESP_OK
+        && ssid[0]) {
+      httpd_query_key_value(query, "pass", pass, sizeof(pass));
+      Preferences wp; wp.begin("wifi", false);
+      wp.putString("ssid", ssid); wp.putString("pass", pass); wp.end();
+      httpd_resp_sendstr(req, "Saved. Rebooting - car will join that "
+        "WiFi and keep its own AP as fallback.");
+      delay(500); ESP.restart();
+      return ESP_OK;
+    }
+  }
+  String ip = (WiFi.status() == WL_CONNECTED)
+    ? WiFi.localIP().toString() : String("not connected");
+  char page[900];
+  snprintf(page, sizeof(page),
+    "<!doctype html><meta name=viewport content='width=device-width'>"
+    "<body style='font-family:sans-serif;max-width:480px;margin:24px auto'>"
+    "<h2>Car WiFi setup</h2><p>Car AP: 192.168.4.1 (always on)<br>"
+    "Home/hotspot IP: <b>%s</b></p>"
+    "<form method=get action=/wifi>"
+    "<p>WiFi name (SSID)<br><input name=ssid style='width:100%%'></p>"
+    "<p>Password<br><input name=pass type=password style='width:100%%'></p>"
+    "<button>Save and reboot</button></form>"
+    "<p>Enter your home WiFi or phone hotspot name and password. "
+    "After reboot the car joins it; open the IP shown above from any "
+    "device on that network.</p>",
+    ip.c_str());
+  httpd_resp_set_type(req, "text/html");
+  return httpd_resp_send(req, page, HTTPD_RESP_USE_STRLEN);
 }
 
 static esp_err_t snapshot_upload_handler(httpd_req_t *req) {
@@ -873,6 +910,8 @@ void startServer() {
   httpd_register_uri_handler(server, &snapUp);
   httpd_uri_t snapJpg = {"/snapshot.jpg", HTTP_GET, snapshot_jpg_handler, NULL};
   httpd_register_uri_handler(server, &snapJpg);
+  httpd_uri_t wifi = {"/wifi", HTTP_GET, wifi_handler, NULL};
+  httpd_register_uri_handler(server, &wifi);
   httpd_register_uri_handler(server, &updPage);
   httpd_register_uri_handler(server, &updPost);
   httpd_register_uri_handler(server, &camPage);
@@ -964,8 +1003,15 @@ void setup() {
     loadCamSettings();  // NVS-saved /camera settings (defaults: SVGA, flip+mirror)
   }
 
-  WiFi.mode(WIFI_AP);
+  WiFi.mode(WIFI_AP_STA);
   WiFi.softAP(AP_SSID, AP_PASS);            // car at 192.168.4.1
+  { // Join saved home WiFi / hotspot too; AP stays as fallback.
+    Preferences wp; wp.begin("wifi", true);
+    String ssid = wp.getString("ssid", "");
+    String pass = wp.getString("pass", "");
+    wp.end();
+    if (ssid.length()) WiFi.begin(ssid.c_str(), pass.c_str());
+  }
   // Lower TX power: WiFi transmit spikes sag a weak 5V boost on
   // battery power (AP never appears). 8.5 dBm still covers a room.
   WiFi.setTxPower(WIFI_POWER_8_5dBm);
