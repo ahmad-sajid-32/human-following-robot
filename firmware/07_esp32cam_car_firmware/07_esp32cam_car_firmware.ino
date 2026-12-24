@@ -299,7 +299,7 @@ static esp_err_t cmd_handler(httpd_req_t *req) {
 static esp_err_t status_handler(httpd_req_t *req) {
   char body[1200];
   int n = snprintf(body, sizeof(body),
-    "{\"fw\":\"v3.0\",\"cam\":%s,\"camErr\":%d,\"psram\":%s,\"cmd\":\"%c\","
+    "{\"fw\":\"v3.1\",\"cam\":%s,\"camErr\":%d,\"psram\":%s,\"cmd\":\"%c\","
     "\"follow\":%s,\"snapshots\":%s,\"F\":%d,\"B\":%d,\"L\":%d,\"R\":%d,"
     "\"rawUs\":[%d,%d,%d,%d],\"rise\":[%lu,%lu,%lu,%lu],\"pings\":%lu,\"echoIdle\":[%d,%d],\"snap\":%d,\"events\":[",
     cameraOk ? "true" : "false", cameraErr,
@@ -547,6 +547,8 @@ img.cam{height:100%;aspect-ratio:auto}
 <h2 style='margin:14px 0 4px'>Speed <span id='speedval'>200</span></h2>
 <input type='range' id='speed' min='80' max='255' value='200'>
 </div>
+<div class='card logcard'><h2>Event log</h2>
+<div id='eventLog' style='font-family:ui-monospace,monospace;font-size:13px;line-height:1.7;overflow:auto'>no events yet</div></div>
 </div></div>
 <script>
 window.onerror=function(m,u,l){
@@ -638,6 +640,8 @@ j.cam?'Camera OK':'Camera error';
 if(typeof j.follow!=='undefined'&&j.follow!==followOn)setFollow(j.follow);
 if(typeof j.snapshots!=='undefined'&&j.snapshots!==snapOn)setSnap(j.snapshots);
 if(j.snap&&j.snap!==snapSeen){snapSeen=j.snap;var si=document.getElementById('snapImg');si.src='/snapshot.jpg?t='+j.snap;si.style.display='block';}
+if(j.events)document.getElementById('eventLog').innerHTML=
+j.events.map(function(e){return '<div>'+e+'</div>';}).join('')||'no events yet';
 }).catch(function(){
 document.getElementById('conn').textContent='no link';});
 },500);
