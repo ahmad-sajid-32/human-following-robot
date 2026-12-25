@@ -286,7 +286,8 @@ static esp_err_t cmd_handler(httpd_req_t *req) {
       currentSpeed = constrain(atoi(val), 0, 255);
     char srcv[8] = {0};
     if (httpd_query_key_value(query, "src", srcv, sizeof(srcv)) == ESP_OK
-        && srcv[0] == 'u') followMode = false;  // manual dashboard press
+        && srcv[0] == 'u' && followMode) { followMode = false;
+        logEvent("Manual override - follow OFF"); }
     lastCmdMs = millis();
     applyDrive();
   }
@@ -302,7 +303,7 @@ static esp_err_t cmd_handler(httpd_req_t *req) {
 static esp_err_t status_handler(httpd_req_t *req) {
   char body[1200];
   int n = snprintf(body, sizeof(body),
-    "{\"fw\":\"v3.9\",\"cam\":%s,\"camErr\":%d,\"psram\":%s,\"cmd\":\"%c\","
+    "{\"fw\":\"v4.0\",\"cam\":%s,\"camErr\":%d,\"psram\":%s,\"cmd\":\"%c\","
     "\"follow\":%s,\"snapshots\":%s,\"F\":%d,\"B\":%d,\"L\":%d,\"R\":%d,"
     "\"rawUs\":[%d,%d,%d,%d],\"rise\":[%lu,%lu,%lu,%lu],\"pings\":%lu,\"echoIdle\":[%d,%d],\"snap\":%d,\"events\":[",
     cameraOk ? "true" : "false", cameraErr,
@@ -332,6 +333,7 @@ static esp_err_t follow_handler(httpd_req_t *req) {
     char val[8] = {0};
     if (httpd_query_key_value(query, "on", val, sizeof(val)) == ESP_OK)
       followMode = (val[0] == '1');
+      logEvent(followMode ? "Follow mode ON" : "Follow mode OFF");
   }
   char body[32];
   snprintf(body, sizeof(body), "{\"follow\":%s}",
@@ -347,6 +349,7 @@ static esp_err_t snapshots_handler(httpd_req_t *req) {
     char val[8] = {0};
     if (httpd_query_key_value(query, "on", val, sizeof(val)) == ESP_OK)
       snapshotsMode = (val[0] == '1');
+      logEvent(snapshotsMode ? \"Phone snapshots ON\" : \"Phone snapshots OFF\");
   }
   logEvent(snapshotsMode ? "phone snapshots ON" : "phone snapshots off");
   httpd_resp_set_type(req, "application/json");
