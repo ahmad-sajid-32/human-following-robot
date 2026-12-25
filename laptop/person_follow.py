@@ -738,21 +738,21 @@ def load_model(path):
 def _car_at(ip: str) -> bool:
     try:
         r = requests.get(f"http://{ip}/status", timeout=0.6)
-        return r.ok and '"fw"' in r.text
-    except requests.RequestException:
+        return r.ok and r.json().get("fw", "").startswith("v")
+    except Exception:
         return False
 
 
 def discover_car() -> str | None:
-    """Find the car: AP address, car.local (mDNS), then subnet scan."""
-    if _car_at("192.168.4.1"):
-        return "192.168.4.1"
+    """Find the car: car.local (mDNS), AP address, then subnet scan."""
     try:
         ip = socket.gethostbyname("car.local")
         if _car_at(ip):
             return ip
     except OSError:
         pass
+    if _car_at("192.168.4.1"):
+        return "192.168.4.1"
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         s.connect(("8.8.8.8", 80))
@@ -761,13 +761,12 @@ def discover_car() -> str | None:
     except OSError:
         return None
     base = ".".join(local.split(".")[:3])
+    ips = [f"{base}.{i}" for i in range(1, 255)]
     with concurrent.futures.ThreadPoolExecutor(64) as ex:
-        for ip, ok in zip((f"{base}.{i}" for i in range(1, 255)),
-                          ex.map(_car_at, (f"{base}.{i}" for i in range(1, 255)))):
+        for ip, ok in zip(ips, ex.map(_car_at, ips)):
             if ok:
                 return ip
     return None
-
 
 def main() -> None:
     global CAR, STREAM_URL
@@ -813,6 +812,9 @@ def main() -> None:
         if found:
             print(f"Car auto-detected at {found}")
             args.car_ip = found
+        else:
+            print("Car not found on this network. "
+                  "Pass its IP: START-ROBOT.bat <car-ip>")
     if args.car_ip:
         CAR = f"http://{args.car_ip}"
         STREAM_URL = f"http://{args.car_ip}:81/stream"
