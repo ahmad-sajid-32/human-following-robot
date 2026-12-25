@@ -250,7 +250,9 @@ void readSensors() {
   int a, b;
   pingPair(PIN_TRIG_A, a, b, 0, 1); distF = a; distB = b;
   delay(60);
-  pingPair(PIN_TRIG_B, a, b, 2, 3); distL = a; distR = b;
+  // L/R swapped vs diagram (Ahmad test, 25 Dec 2026): the reading
+  // labelled Left actually responds to the Right sensor.
+  pingPair(PIN_TRIG_B, a, b, 3, 2); distR = a; distL = b;
 }
 
 // ---------------- web endpoints ----------------
@@ -299,7 +301,7 @@ static esp_err_t cmd_handler(httpd_req_t *req) {
 static esp_err_t status_handler(httpd_req_t *req) {
   char body[1200];
   int n = snprintf(body, sizeof(body),
-    "{\"fw\":\"v3.2\",\"cam\":%s,\"camErr\":%d,\"psram\":%s,\"cmd\":\"%c\","
+    "{\"fw\":\"v3.3\",\"cam\":%s,\"camErr\":%d,\"psram\":%s,\"cmd\":\"%c\","
     "\"follow\":%s,\"snapshots\":%s,\"F\":%d,\"B\":%d,\"L\":%d,\"R\":%d,"
     "\"rawUs\":[%d,%d,%d,%d],\"rise\":[%lu,%lu,%lu,%lu],\"pings\":%lu,\"echoIdle\":[%d,%d],\"snap\":%d,\"events\":[",
     cameraOk ? "true" : "false", cameraErr,
