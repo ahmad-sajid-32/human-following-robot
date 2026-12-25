@@ -121,6 +121,12 @@ class App(tk.Tk):
                               font=("Segoe UI", 10), highlightthickness=0)
         self.log.pack(fill="both", expand=True, padx=10, pady=(0, 10))
 
+        self._keys = {"w": "F", "x": "B", "a": "L", "d": "R",
+                      "q": "G", "e": "H", "z": "Q", "c": "E", "s": "S"}
+        self._held = None
+        self.bind("<KeyPress>", self._key_down)
+        self.bind("<KeyRelease>", self._key_up)
+        self.focus_set()
         self.after(1500, self.poll)
 
     def connect_manual(self):
@@ -156,6 +162,20 @@ class App(tk.Tk):
                     self.cam.config(image=photo, text=""); self.cam.image = photo
         except Exception:
             pass
+
+    def _key_down(self, event):
+        if self.focus_get() is self.ip:
+            return
+        cmd = self._keys.get(event.keysym.lower())
+        if cmd and cmd != self._held:
+            self._held = cmd
+            self.drive(cmd)
+
+    def _key_up(self, event):
+        cmd = self._keys.get(event.keysym.lower())
+        if cmd and cmd == self._held:
+            self._held = None
+            self.drive("S")
 
     def drive(self, cmd):
         if CAR:
