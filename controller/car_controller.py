@@ -1,21 +1,16 @@
 # controller/car_controller.py — custom dashboard: controls the car over the shared WiFi, auto-detects its IP.
 """Human Following Robot - custom controller dashboard.
 
-Clean user-facing layout (Ahmad, 24-25 Dec 2026): title, Connected,
-camera, Follow me, Phone snapshots, 8-direction pad, Speed, Event log.
-No sensor readings, no technical clutter. Auto-detects the car on the
-same router/hotspot (car.local, then subnet scan), AP fallback.
-Build the .exe on Windows:  py -m pip install pyinstaller requests pillow
-                            py -m PyInstaller --onefile --windowed car_controller.py
+Clean user-facing layout: logo header, Connected status, camera,
+Follow me, Phone snapshots, 8-direction pad, Speed, Event log.
+Auto-detects the car (AP 192.168.4.1, car.local, subnet scan).
 """
-import concurrent.futures, io, socket, threading, tkinter as tk
+import concurrent.futures, io, os, socket, sys, threading, tkinter as tk
 import requests
-try:
-    from PIL import Image, ImageTk
-except ImportError:
-    Image = ImageTk = None
+from PIL import Image, ImageTk
 
 CAR = None
+BG, CARD, LINE, TXT, MUT, ACC, RED = "#0d1117", "#161c24", "#26313f", "#e8eef4", "#8fa3b5", "#40c4ff", "#e82127"
 
 def _car_at(ip):
     try:
@@ -41,41 +36,80 @@ def discover():
             if ok: return ip
     return None
 
+def asset(name):
+    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base, name)
+
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("Human Following Robot")
-        self.geometry("980x640"); self.configure(bg="#101418")
+        self.geometry("1080x700"); self.minsize(900, 620)
+        self.configure(bg=BG)
+        try: self.iconbitmap(asset("logo.ico"))
+        except Exception: pass
         self.speed = tk.IntVar(value=150)
         self.follow = tk.BooleanVar(); self.snaps = tk.BooleanVar()
-        self.status = tk.Label(self, text="Searching for car...", fg="#e8eef4",
-                               bg="#101418", font=("Segoe UI", 13, "bold"))
-        self.status.pack(pady=8)
-        self.cam = tk.Label(self, text="Camera", fg="#8fa3b5", bg="#1a2129",
-                            width=72, height=18)
-        self.cam.pack()
-        row = tk.Frame(self, bg="#101418"); row.pack(pady=6)
-        tk.Checkbutton(row, text="Follow me", variable=self.follow,
-                       command=lambda: self.toggle("follow", self.follow),
-                       bg="#101418", fg="#e8eef4", selectcolor="#1a2129").pack(side="left", padx=12)
-        tk.Checkbutton(row, text="Phone snapshots", variable=self.snaps,
-                       command=lambda: self.toggle("snapshots", self.snaps),
-                       bg="#101418", fg="#e8eef4", selectcolor="#1a2129").pack(side="left", padx=12)
-        pad = tk.Frame(self, bg="#101418"); pad.pack()
-        for r, cmds in enumerate([[("G","↖"),("F","↑"),("H","↗")],
-                                  [("L","←"),("S","■"),("R","→")],
-                                  [("Q","↙"),("B","↓"),("E","↘")]]):
+
+        head = tk.Frame(self, bg=BG); head.pack(fill="x", padx=22, pady=(16, 8))
+        try:
+            logo = Image.open(asset("logo.png")).resize((44, 44))
+            self._logo = ImageTk.PhotoImage(logo)
+            tk.Label(head, image=self._logo, bg=BG).pack(side="left")
+        except Exception: pass
+        tk.Label(head, text="Human Following Robot", fg=TXT, bg=BG,
+                 font=("Segoe UI", 19, "bold")).pack(side="left", padx=12)
+        self.status = tk.Label(head, text="●  Searching for car…", fg=MUT, bg=BG,
+                               font=("Segoe UI", 11, "bold"))
+        self.status.pack(side="right")
+
+        body = tk.Frame(self, bg=BG); body.pack(fill="both", expand=True, padx=22, pady=8)
+        left = tk.Frame(body, bg=CARD, highlightbackground=LINE, highlightthickness=1)
+        left.pack(side="left", fill="both", expand=True)
+        self.cam = tk.Label(left, text="Camera feed will appear here", fg=MUT, bg="#0a0e13",
+                            font=("Segoe UI", 12))
+        self.cam.pack(fill="both", expand=True, padx=10, pady=10)
+        row = tk.Frame(left, bg=CARD); row.pack(pady=(0, 12))
+        for text, var, name in [("Follow me", self.follow, "follow"),
+                                ("Phone snapshots", self.snaps, "snapshots")]:
+            tk.Checkbutton(row, text=text, variable=var,
+                           command=lambda n=name, v=var: self.toggle(n, v),
+                           bg=CARD, fg=TXT, selectcolor=BG, activebackground=CARD,
+                           activeforeground=TXT, font=("Segoe UI", 11)).pack(side="left", padx=16)
+
+        right = tk.Frame(body, bg=BG, width=300); right.pack(side="right", fill="y", padx=(16, 0))
+        right.pack_propagate(False)
+        pad_card = tk.Frame(right, bg=CARD, highlightbackground=LINE, highlightthickness=1)
+        pad_card.pack(fill="x")
+        tk.Label(pad_card, text="Drive", fg=TXT, bg=CARD,
+                 font=("Segoe UI", 12, "bold")).pack(anchor="w", padx=14, pady=(10, 4))
+        pad = tk.Frame(pad_card, bg=CARD); pad.pack(pady=(0, 12))
+        rows = [[("G", "↖"), ("F", "↑"), ("H", "↗")],
+                [("L", "←"), ("S", "■"), ("R", "→")],
+                [("Q", "↙"), ("B", "↓"), ("E", "↘")]]
+        for r, cmds in enumerate(rows):
             for c, (cmd, label) in enumerate(cmds):
-                b = tk.Button(pad, text=label, width=6, height=2,
-                              font=("Segoe UI", 14), bg="#1a2129", fg="#e8eef4")
-                b.grid(row=r, column=c, padx=3, pady=3)
+                b = tk.Button(pad, text=label, width=5, height=2, relief="flat",
+                              font=("Segoe UI", 15), bg="#1d2632", fg=TXT,
+                              activebackground=ACC, activeforeground="#04121c",
+                              cursor="hand2")
+                b.grid(row=r, column=c, padx=4, pady=4)
                 b.bind("<ButtonPress>", lambda e, d=cmd: self.drive(d))
                 b.bind("<ButtonRelease>", lambda e: self.drive("S"))
-        tk.Label(self, text="Speed", fg="#e8eef4", bg="#101418").pack()
-        tk.Scale(self, from_=100, to=255, orient="horizontal", variable=self.speed,
-                 bg="#101418", fg="#e8eef4", length=320).pack()
-        self.log = tk.Listbox(self, height=5, bg="#1a2129", fg="#cfe3f5")
-        self.log.pack(fill="x", padx=16, pady=8)
+        tk.Label(pad_card, text="Speed", fg=MUT, bg=CARD,
+                 font=("Segoe UI", 10, "bold")).pack(anchor="w", padx=14)
+        tk.Scale(pad_card, from_=100, to=255, orient="horizontal", variable=self.speed,
+                 bg=CARD, fg=TXT, troughcolor="#1d2632", highlightthickness=0,
+                 length=250).pack(padx=14, pady=(0, 12))
+
+        log_card = tk.Frame(right, bg=CARD, highlightbackground=LINE, highlightthickness=1)
+        log_card.pack(fill="both", expand=True, pady=(16, 0))
+        tk.Label(log_card, text="Event log", fg=TXT, bg=CARD,
+                 font=("Segoe UI", 12, "bold")).pack(anchor="w", padx=14, pady=(10, 4))
+        self.log = tk.Listbox(log_card, bg="#0a0e13", fg="#cfe3f5", relief="flat",
+                              font=("Segoe UI", 10), highlightthickness=0)
+        self.log.pack(fill="both", expand=True, padx=10, pady=(0, 10))
+
         threading.Thread(target=self.connect, daemon=True).start()
         self.after(1500, self.poll)
 
@@ -84,23 +118,23 @@ class App(tk.Tk):
         ip = discover()
         if ip:
             CAR = f"http://{ip}"
-            self.status.config(text=f"Connected — {ip}")
-            self.add_log("Connected to car")
+            self.status.config(text=f"●  Connected — {ip}", fg="#3ddc84")
             threading.Thread(target=self.stream, daemon=True).start()
         else:
-            self.status.config(text="Car not found — same WiFi par ho?")
+            self.status.config(text="●  Car not found — same WiFi?", fg=RED)
 
     def stream(self):
-        if Image is None: return
         try:
             r = requests.get(f"{CAR}:82/stream", stream=True, timeout=10)
             buf = b""
-            for chunk in r.iter_content(4096):
+            for chunk in r.iter_content(8192):
                 buf += chunk
                 a, b = buf.find(b"\xff\xd8"), buf.find(b"\xff\xd9")
-                if a != -1 and b != -1 and b > a:
-                    jpg, buf = buf[a:b+2], buf[b+2:]
-                    img = Image.open(io.BytesIO(jpg)).resize((640, 400))
+                if a != -1 and b > a:
+                    jpg, buf = buf[a:b + 2], buf[b + 2:]
+                    img = Image.open(io.BytesIO(jpg))
+                    w = max(self.cam.winfo_width(), 320)
+                    img = img.resize((w, int(w * img.height / img.width)))
                     photo = ImageTk.PhotoImage(img)
                     self.cam.config(image=photo, text=""); self.cam.image = photo
         except Exception:
@@ -109,15 +143,14 @@ class App(tk.Tk):
     def drive(self, cmd):
         if CAR:
             threading.Thread(target=lambda: requests.get(
-                f"{CAR}/cmd", params={"d": cmd, "s": self.speed.get(),
-                "src": "ui"}, timeout=0.5), daemon=True).start()
+                f"{CAR}/cmd", params={"d": cmd, "s": self.speed.get(), "src": "ui"},
+                timeout=0.5), daemon=True).start()
 
     def toggle(self, name, var):
         if CAR:
-            requests.get(f"{CAR}/{name}", params={"on": int(var.get())}, timeout=1)
-
-    def add_log(self, msg):
-        self.log.insert("end", msg); self.log.see("end")
+            threading.Thread(target=lambda: requests.get(
+                f"{CAR}/{name}", params={"on": int(var.get())}, timeout=1),
+                daemon=True).start()
 
     def poll(self):
         if CAR:
@@ -126,8 +159,11 @@ class App(tk.Tk):
                 self.follow.set(st.get("follow", False))
                 self.snaps.set(st.get("snapshots", False))
                 self.log.delete(0, "end")
-                for e in st.get("events", []): self.add_log(str(e))
-            except Exception: pass
+                for e in st.get("events", []):
+                    self.log.insert("end", str(e))
+                self.log.see("end")
+            except Exception:
+                pass
         self.after(1500, self.poll)
 
 if __name__ == "__main__":
