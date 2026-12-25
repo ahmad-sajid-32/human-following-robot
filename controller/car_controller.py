@@ -6,6 +6,7 @@ Follow me, Phone snapshots, 8-direction pad, Speed, Event log.
 Auto-detects the car (AP 192.168.4.1, car.local, subnet scan).
 """
 import concurrent.futures, io, os, socket, sys, threading, tkinter as tk
+import customtkinter as ctk
 import requests
 from PIL import Image, ImageTk
 
@@ -62,20 +63,21 @@ class App(tk.Tk):
         self.status = tk.Label(head, text="●  Not connected", fg=MUT, bg=BG,
                                font=("Segoe UI", 11, "bold"))
         self.status.pack(side="right", padx=(12, 0))
-        tk.Button(head, text="Connect", command=self.connect_manual, relief="flat",
-                  bg=RED, fg="white", activebackground="#c1171f",
-                  font=("Segoe UI", 11, "bold"), cursor="hand2",
-                  padx=16, pady=4).pack(side="right")
-        self.ip = tk.Entry(head, width=16, bg=CARD, fg=TXT, insertbackground=TXT,
-                           relief="flat", font=("Segoe UI", 11),
-                           highlightbackground=LINE, highlightthickness=1)
+        ctk.CTkButton(head, text="Connect", command=self.connect_manual,
+                      corner_radius=12, width=110, height=36,
+                      fg_color=RED, hover_color="#c1171f", text_color="white",
+                      font=("Segoe UI", 12, "bold"),
+                      cursor="hand2").pack(side="right")
+        self.ip = ctk.CTkEntry(head, width=150, height=36, corner_radius=12,
+                               fg_color=CARD, text_color=TXT, border_color=LINE,
+                               font=("Segoe UI", 12))
         self.ip.insert(0, "192.168.4.1")
-        self.ip.pack(side="right", padx=(0, 8), ipady=5)
+        self.ip.pack(side="right", padx=(0, 8))
         tk.Label(head, text="Car IP", fg=MUT, bg=BG,
                  font=("Segoe UI", 11, "bold")).pack(side="right", padx=(0, 6))
 
         body = tk.Frame(self, bg=BG); body.pack(fill="both", expand=True, padx=22, pady=8)
-        left = tk.Frame(body, bg=CARD, highlightbackground=LINE, highlightthickness=1)
+        left = ctk.CTkFrame(body, fg_color=CARD, border_color=LINE, border_width=1, corner_radius=16)
         left.pack(side="left", fill="both", expand=True)
         self.cam = tk.Label(left, text="Camera feed will appear here", fg=MUT, bg="#0a0e13",
                             font=("Segoe UI", 12))
@@ -83,14 +85,15 @@ class App(tk.Tk):
         row = tk.Frame(left, bg=CARD); row.pack(pady=(0, 12))
         for text, var, name in [("Follow me", self.follow, "follow"),
                                 ("Phone snapshots", self.snaps, "snapshots")]:
-            tk.Checkbutton(row, text=text, variable=var,
-                           command=lambda n=name, v=var: self.toggle(n, v),
-                           bg=CARD, fg=TXT, selectcolor=BG, activebackground=CARD,
-                           activeforeground=TXT, font=("Segoe UI", 11)).pack(side="left", padx=16)
+            ctk.CTkCheckBox(row, text=text, variable=var,
+                            command=lambda n=name, v=var: self.toggle(n, v),
+                            fg_color=RED, hover_color="#c1171f",
+                            text_color=TXT, corner_radius=6,
+                            font=("Segoe UI", 12)).pack(side="left", padx=16)
 
         right = tk.Frame(body, bg=BG, width=300); right.pack(side="right", fill="y", padx=(16, 0))
         right.pack_propagate(False)
-        pad_card = tk.Frame(right, bg=CARD, highlightbackground=LINE, highlightthickness=1)
+        pad_card = ctk.CTkFrame(right, fg_color=CARD, border_color=LINE, border_width=1, corner_radius=16)
         pad_card.pack(fill="x")
         tk.Label(pad_card, text="Drive", fg=TXT, bg=CARD,
                  font=("Segoe UI", 12, "bold")).pack(anchor="w", padx=14, pady=(10, 4))
@@ -100,20 +103,26 @@ class App(tk.Tk):
                 [("Q", "↙"), ("B", "↓"), ("E", "↘")]]
         for r, cmds in enumerate(rows):
             for c, (cmd, label) in enumerate(cmds):
-                b = tk.Button(pad, text=label, width=5, height=2, relief="flat",
-                              font=("Segoe UI", 15), bg="#1d2632", fg=TXT,
-                              activebackground=ACC, activeforeground="#04121c",
-                              cursor="hand2")
+                b = ctk.CTkButton(pad, text=label, width=64, height=52,
+                                  corner_radius=14, font=("Segoe UI", 17),
+                                  fg_color="#1d2632", text_color=TXT,
+                                  hover_color=ACC, cursor="hand2")
                 b.grid(row=r, column=c, padx=4, pady=4)
                 b.bind("<ButtonPress>", lambda e, d=cmd: self.drive(d))
                 b.bind("<ButtonRelease>", lambda e: self.drive("S"))
         tk.Label(pad_card, text="Speed", fg=MUT, bg=CARD,
                  font=("Segoe UI", 10, "bold")).pack(anchor="w", padx=14)
-        tk.Scale(pad_card, from_=100, to=255, orient="horizontal", variable=self.speed,
-                 bg=CARD, fg=TXT, troughcolor="#1d2632", highlightthickness=0,
-                 length=250).pack(padx=14, pady=(0, 12))
+        self.speed_label = tk.Label(pad_card, text="150", fg=TXT, bg=CARD,
+                                    font=("Segoe UI", 11, "bold"))
+        self.speed_label.pack()
+        ctk.CTkSlider(pad_card, from_=100, to=255, variable=self.speed, width=250,
+                      corner_radius=8, button_corner_radius=10,
+                      fg_color="#1d2632", progress_color=RED,
+                      button_color=TXT, button_hover_color=ACC,
+                      command=lambda v: self.speed_label.config(
+                          text=str(int(float(v))))).pack(padx=14, pady=(0, 14))
 
-        log_card = tk.Frame(right, bg=CARD, highlightbackground=LINE, highlightthickness=1)
+        log_card = ctk.CTkFrame(right, fg_color=CARD, border_color=LINE, border_width=1, corner_radius=16)
         log_card.pack(fill="both", expand=True, pady=(16, 0))
         tk.Label(log_card, text="Event log", fg=TXT, bg=CARD,
                  font=("Segoe UI", 12, "bold")).pack(anchor="w", padx=14, pady=(10, 4))
