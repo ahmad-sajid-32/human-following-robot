@@ -737,6 +737,9 @@ def main() -> None:
     global CAR, STREAM_URL
     ap = argparse.ArgumentParser(description="Human Following Robot - laptop brain")
     ap.add_argument("--car", default=CAR, help="car base URL (or simulator)")
+    ap.add_argument("--car-ip", default=None,
+                    help="car IP on home router/hotspot, e.g. 192.168.1.50; "
+                         "derives base + stream URLs (AP default 192.168.4.1)")
     ap.add_argument("--stream", default=STREAM_URL, help="MJPEG stream URL")
     ap.add_argument("--search", action="store_true",
                     help="slowly turn to search when the person is lost "
@@ -766,7 +769,11 @@ def main() -> None:
                     help="brighten dark frames (gamma + CLAHE) before "
                          "detection")
     args = ap.parse_args()
-    CAR, STREAM_URL = args.car.rstrip("/"), args.stream
+    if args.car_ip:
+        CAR = f"http://{args.car_ip}"
+        STREAM_URL = f"http://{args.car_ip}:81/stream"
+    else:
+        CAR, STREAM_URL = args.car.rstrip("/"), args.stream
     model = load_model(args.model)
     pothole_model = YOLO(args.pothole_model) if args.pothole_model else None
     frame_no = 0
