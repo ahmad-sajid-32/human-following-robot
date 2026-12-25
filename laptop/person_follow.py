@@ -9,7 +9,7 @@ What it does:
   3. Decides: person left -> strafe left, right -> strafe right
      (diagonal mecanum pairing, proven 20 Dec 2026; no turn-in-place),
      centre + far -> forward, centre + close -> stop, too close -> back
-  4. Sends drive commands to the car  (http://192.168.4.1/cmd?d=F&s=200)
+  4. Sends drive commands to the car  (http://192.168.4.1/cmd?d=F&s=150)
   The car itself still blocks unsafe moves with its ultrasonic sensors,
   and stops on its own if this script closes or WiFi drops.
 
@@ -56,10 +56,10 @@ log = logging.getLogger("follow")
 
 # Slow range (Ahmad, 24 Dec 2026): fps is low, so a fast car leaves
 # the frame before the laptop processes the next one. 100-150 band.
-SPEED_SLOW = 110       # PWM 0..255
+SPEED_SLOW = 150       # PWM 0..255
 SPEED_FAST = 150
-SPEED_TURN = 140
-SPEED_TURN_SLOW = 100  # turn speed just outside the centre zone
+SPEED_TURN = 150
+SPEED_TURN_SLOW = 150  # turn speed just outside the centre zone
 # Sensors are NOT trusted until fixed (Ahmad, 24 Dec 2026): readings
 # are noise/dead, so decisions use camera box height only. Flip to
 # True once sensors prove out on battery power.

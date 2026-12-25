@@ -302,7 +302,7 @@ static esp_err_t cmd_handler(httpd_req_t *req) {
 static esp_err_t status_handler(httpd_req_t *req) {
   char body[1200];
   int n = snprintf(body, sizeof(body),
-    "{\"fw\":\"v3.5\",\"cam\":%s,\"camErr\":%d,\"psram\":%s,\"cmd\":\"%c\","
+    "{\"fw\":\"v3.6\",\"cam\":%s,\"camErr\":%d,\"psram\":%s,\"cmd\":\"%c\","
     "\"follow\":%s,\"snapshots\":%s,\"F\":%d,\"B\":%d,\"L\":%d,\"R\":%d,"
     "\"rawUs\":[%d,%d,%d,%d],\"rise\":[%lu,%lu,%lu,%lu],\"pings\":%lu,\"echoIdle\":[%d,%d],\"snap\":%d,\"events\":[",
     cameraOk ? "true" : "false", cameraErr,
@@ -547,8 +547,8 @@ img.cam{height:100%;aspect-ratio:auto}
 <button data-cmd='L'>&#8592;</button><button data-cmd='S'>&#9632;</button><button data-cmd='R'>&#8594;</button>
 <button data-cmd='Q'>&#8601;</button><button data-cmd='B'>&#8595;</button><button data-cmd='E'>&#8600;</button>
 </div>
-<h2 style='margin:14px 0 4px'>Speed <span id='speedval'>200</span></h2>
-<input type='range' id='speed' min='80' max='255' value='200'>
+<h2 style='margin:14px 0 4px'>Speed <span id='speedval'>150</span></h2>
+<input type='range' id='speed' min='80' max='255' value='150'>
 </div>
 <div class='card logcard'><h2>Event log</h2>
 <div id='eventLog' style='font-family:ui-monospace,monospace;font-size:13px;line-height:1.7;overflow:auto'>no events yet</div></div>
