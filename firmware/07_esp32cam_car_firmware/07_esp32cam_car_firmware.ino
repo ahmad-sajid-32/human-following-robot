@@ -302,7 +302,7 @@ static esp_err_t cmd_handler(httpd_req_t *req) {
 static esp_err_t status_handler(httpd_req_t *req) {
   char body[1200];
   int n = snprintf(body, sizeof(body),
-    "{\"fw\":\"v3.6\",\"cam\":%s,\"camErr\":%d,\"psram\":%s,\"cmd\":\"%c\","
+    "{\"fw\":\"v3.7\",\"cam\":%s,\"camErr\":%d,\"psram\":%s,\"cmd\":\"%c\","
     "\"follow\":%s,\"snapshots\":%s,\"F\":%d,\"B\":%d,\"L\":%d,\"R\":%d,"
     "\"rawUs\":[%d,%d,%d,%d],\"rise\":[%lu,%lu,%lu,%lu],\"pings\":%lu,\"echoIdle\":[%d,%d],\"snap\":%d,\"events\":[",
     cameraOk ? "true" : "false", cameraErr,
@@ -358,6 +358,16 @@ static esp_err_t snapshots_handler(httpd_req_t *req) {
 static esp_err_t wifi_handler(httpd_req_t *req) {
   char query[256] = {0};
   if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK) {
+    char disc[4] = {0};
+    if (httpd_query_key_value(query, "disconnect", disc, sizeof(disc)) == ESP_OK) {
+      Preferences wp; wp.begin("wifi", false);
+      wp.clear(); wp.end();
+      WiFi.disconnect(true);
+      httpd_resp_sendstr(req, "Disconnected from router. Rebooting - "
+        "car AP only at 192.168.4.1.");
+      delay(500); ESP.restart();
+      return ESP_OK;
+    }
     char ssid[64] = {0}, pass[64] = {0};
     if (httpd_query_key_value(query, "ssid", ssid, sizeof(ssid)) == ESP_OK
         && ssid[0]) {
@@ -372,7 +382,7 @@ static esp_err_t wifi_handler(httpd_req_t *req) {
   }
   String ip = (WiFi.status() == WL_CONNECTED)
     ? WiFi.localIP().toString() : String("not connected");
-  char page[900];
+  char page[1600];
   snprintf(page, sizeof(page),
     "<!doctype html><meta name=viewport content='width=device-width'>"
     "<body style='font-family:sans-serif;max-width:480px;margin:24px auto'>"
@@ -382,6 +392,13 @@ static esp_err_t wifi_handler(httpd_req_t *req) {
     "<p>WiFi name (SSID)<br><input name=ssid style='width:100%%'></p>"
     "<p>Password<br><input name=pass type=password style='width:100%%'></p>"
     "<button>Save and reboot</button></form>"
+    "<form method=get action=/wifi style='margin-top:18px'>"
+    "<input type=hidden name=disconnect value=1>"
+    "<button style='background:#e82127;color:#fff;border:none;"
+    "padding:10px 18px;border-radius:10px;cursor:pointer'>"
+    "Disconnect from router</button></form>"
+    "<p>Disconnecting clears the saved WiFi. The car reboots on its "
+    "own AP only (192.168.4.1) - fastest manual control and feed.</p>"
     "<p>Enter your home WiFi or phone hotspot name and password. "
     "After reboot the car joins it; open the IP shown above from any "
     "device on that network.</p>",
