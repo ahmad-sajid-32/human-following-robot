@@ -299,7 +299,7 @@ static esp_err_t cmd_handler(httpd_req_t *req) {
 static esp_err_t status_handler(httpd_req_t *req) {
   char body[1200];
   int n = snprintf(body, sizeof(body),
-    "{\"fw\":\"v3.1\",\"cam\":%s,\"camErr\":%d,\"psram\":%s,\"cmd\":\"%c\","
+    "{\"fw\":\"v3.2\",\"cam\":%s,\"camErr\":%d,\"psram\":%s,\"cmd\":\"%c\","
     "\"follow\":%s,\"snapshots\":%s,\"F\":%d,\"B\":%d,\"L\":%d,\"R\":%d,"
     "\"rawUs\":[%d,%d,%d,%d],\"rise\":[%lu,%lu,%lu,%lu],\"pings\":%lu,\"echoIdle\":[%d,%d],\"snap\":%d,\"events\":[",
     cameraOk ? "true" : "false", cameraErr,
@@ -1006,6 +1006,16 @@ void setup() {
     // the sensor so dashboard + detection both see it upright.
     loadCamSettings();  // NVS-saved /camera settings (defaults: SVGA, flip+mirror)
   }
+
+  // Free UART pins IO1 (Trig A) / IO3 (Echo 2) for sensors
+  // (Ahmad, 25 Dec 2026): stop Serial + ESP log output on UART0,
+  // then reclaim both pins as plain GPIO. Only USB Serial Monitor
+  // debug text is lost; flashing/OTA/dashboard unaffected.
+  // Reversible: remove these lines and OTA again.
+  Serial.end();
+  esp_log_level_set("*", ESP_LOG_NONE);
+  pinMode(PIN_TRIG_A, OUTPUT); digitalWrite(PIN_TRIG_A, LOW);
+  pinMode(PIN_ECHO_2, INPUT_PULLDOWN);
 
   WiFi.mode(WIFI_AP_STA);
   WiFi.softAP(AP_SSID, AP_PASS);            // car at 192.168.4.1
