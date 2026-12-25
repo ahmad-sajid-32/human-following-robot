@@ -302,7 +302,7 @@ static esp_err_t cmd_handler(httpd_req_t *req) {
 static esp_err_t status_handler(httpd_req_t *req) {
   char body[1200];
   int n = snprintf(body, sizeof(body),
-    "{\"fw\":\"v3.7\",\"cam\":%s,\"camErr\":%d,\"psram\":%s,\"cmd\":\"%c\","
+    "{\"fw\":\"v3.8\",\"cam\":%s,\"camErr\":%d,\"psram\":%s,\"cmd\":\"%c\","
     "\"follow\":%s,\"snapshots\":%s,\"F\":%d,\"B\":%d,\"L\":%d,\"R\":%d,"
     "\"rawUs\":[%d,%d,%d,%d],\"rise\":[%lu,%lu,%lu,%lu],\"pings\":%lu,\"echoIdle\":[%d,%d],\"snap\":%d,\"events\":[",
     cameraOk ? "true" : "false", cameraErr,
@@ -908,7 +908,9 @@ static esp_err_t camera_page_handler(httpd_req_t *req) {
 void startServer() {
   // Server 1 (port 80): status page + drive commands. Must stay responsive.
   httpd_config_t config = HTTPD_DEFAULT_CONFIG();
-  config.max_uri_handlers = 16;  // default 8 silently drops /camera etc.
+  config.max_uri_handlers = 16;
+  config.max_open_sockets = 6;
+  config.lru_purge_enable = true;  // default 8 silently drops /camera etc.
   config.server_port = 80;
   config.ctrl_port = 32768;
   httpd_handle_t server = NULL;
@@ -947,6 +949,8 @@ void startServer() {
   httpd_config_t streamConfig = HTTPD_DEFAULT_CONFIG();
   streamConfig.server_port = 81;
   streamConfig.ctrl_port = 32769;
+  streamConfig.max_open_sockets = 4;
+  streamConfig.lru_purge_enable = true;
   httpd_handle_t streamServer = NULL;
   if (httpd_start(&streamServer, &streamConfig) != ESP_OK) return;
   httpd_uri_t stream = {"/stream", HTTP_GET, stream_handler, NULL};
@@ -960,6 +964,8 @@ void startServer() {
   httpd_config_t stream2Config = HTTPD_DEFAULT_CONFIG();
   stream2Config.server_port = 82;
   stream2Config.ctrl_port = 32770;
+  stream2Config.max_open_sockets = 4;
+  stream2Config.lru_purge_enable = true;
   httpd_handle_t stream2Server = NULL;
   if (httpd_start(&stream2Server, &stream2Config) == ESP_OK)
     httpd_register_uri_handler(stream2Server, &stream);
