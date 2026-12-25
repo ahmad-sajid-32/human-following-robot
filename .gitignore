@@ -9,3 +9,9 @@ snapshots/
 *.mp4
 # Arduino build output (Export Compiled Binary)
 firmware/**/build/
+controller/build/
+controller/dist/
+controller/*.spec
+controller/logo.ico
+controller/logo.png
+*.exe
