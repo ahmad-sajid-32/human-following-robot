@@ -5,7 +5,7 @@ Clean user-facing layout: logo header, Connected status, camera,
 Follow me, Phone snapshots, 8-direction pad, Speed, Event log.
 Auto-detects the car (AP 192.168.4.1, car.local, subnet scan).
 """
-import concurrent.futures, io, os, socket, sys, threading, tkinter as tk
+import concurrent.futures, datetime, glob, io, os, socket, sys, threading, tkinter as tk
 import customtkinter as ctk
 import requests
 from PIL import Image, ImageTk
@@ -85,6 +85,11 @@ class App(tk.Tk):
         self.snap_label = tk.Label(left, text="", fg=MUT, bg=CARD,
                                    font=("Segoe UI", 10))
         self.snap_label.pack()
+        ctk.CTkButton(left, text="Open snapshots", command=self.open_gallery,
+                      corner_radius=12, width=150, height=34,
+                      fg_color="#1d2632", hover_color=ACC, text_color=TXT,
+                      font=("Segoe UI", 11, "bold"),
+                      cursor="hand2").pack(pady=(4, 8))
         self._snap_count = 0
         row = tk.Frame(left, bg=CARD); row.pack(pady=(0, 12))
         for text, var, name in [("Follow me", self.follow, "follow"),
@@ -206,12 +211,59 @@ class App(tk.Tk):
         try:
             r = requests.get(f"{CAR}/snapshot.jpg", timeout=2)
             if r.ok and r.content:
+                os.makedirs("snapshots", exist_ok=True)
+                name = datetime.datetime.now().strftime(
+                    "snapshots/phone-%Y%m%d-%H%M%S.jpg")
+                with open(name, "wb") as f:
+                    f.write(r.content)
                 img = Image.open(io.BytesIO(r.content)).resize((320, 200))
                 photo = ImageTk.PhotoImage(img)
                 self.snap_label.config(image=photo, text="Latest phone snapshot")
                 self.snap_label.image = photo
         except Exception:
             pass
+
+    def open_gallery(self):
+        win = tk.Toplevel(self)
+        win.title("Phone snapshots")
+        win.geometry("860x600"); win.configure(bg=BG)
+        head = tk.Frame(win, bg=BG); head.pack(fill="x", padx=18, pady=12)
+        tk.Label(head, text="Phone snapshots", fg=TXT, bg=BG,
+                 font=("Segoe UI", 16, "bold")).pack(side="left")
+        ctk.CTkButton(head, text="Open folder", corner_radius=12, width=120,
+                      height=34, fg_color=RED, hover_color="#c1171f",
+                      text_color="white", font=("Segoe UI", 11, "bold"),
+                      command=lambda: os.startfile(
+                          os.path.abspath("snapshots"))).pack(side="right")
+        canvas = tk.Canvas(win, bg=BG, highlightthickness=0)
+        scroll = tk.Scrollbar(win, orient="vertical", command=canvas.yview)
+        grid = tk.Frame(canvas, bg=BG)
+        grid.bind("<Configure>", lambda e: canvas.configure(
+            scrollregion=canvas.bbox("all")))
+        canvas.create_window((0, 0), window=grid, anchor="nw")
+        canvas.configure(yscrollcommand=scroll.set)
+        canvas.pack(side="left", fill="both", expand=True, padx=(18, 0))
+        scroll.pack(side="right", fill="y")
+        files = sorted(glob.glob("snapshots/*.jpg"), reverse=True)
+        if not files:
+            tk.Label(grid, text="No snapshots yet. Turn on Phone snapshots "
+                                "and run the follower script.",
+                     fg=MUT, bg=BG, font=("Segoe UI", 12)).pack(padx=8, pady=8)
+        self._thumbs = []
+        for i, path in enumerate(files):
+            try:
+                img = Image.open(path).resize((240, 150))
+            except Exception:
+                continue
+            photo = ImageTk.PhotoImage(img); self._thumbs.append(photo)
+            cell = tk.Frame(grid, bg=CARD)
+            cell.grid(row=i // 3, column=i % 3, padx=8, pady=8)
+            lbl = tk.Label(cell, image=photo, bg=CARD, cursor="hand2")
+            lbl.pack(padx=6, pady=6)
+            lbl.bind("<Button-1>", lambda e, p=path: os.startfile(
+                os.path.abspath(p)))
+            tk.Label(cell, text=os.path.basename(path), fg=MUT, bg=CARD,
+                     font=("Segoe UI", 9)).pack(pady=(0, 6))
 
     def poll(self):
         if CAR:
