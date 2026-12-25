@@ -302,7 +302,7 @@ static esp_err_t cmd_handler(httpd_req_t *req) {
 static esp_err_t status_handler(httpd_req_t *req) {
   char body[1200];
   int n = snprintf(body, sizeof(body),
-    "{\"fw\":\"v3.8\",\"cam\":%s,\"camErr\":%d,\"psram\":%s,\"cmd\":\"%c\","
+    "{\"fw\":\"v3.9\",\"cam\":%s,\"camErr\":%d,\"psram\":%s,\"cmd\":\"%c\","
     "\"follow\":%s,\"snapshots\":%s,\"F\":%d,\"B\":%d,\"L\":%d,\"R\":%d,"
     "\"rawUs\":[%d,%d,%d,%d],\"rise\":[%lu,%lu,%lu,%lu],\"pings\":%lu,\"echoIdle\":[%d,%d],\"snap\":%d,\"events\":[",
     cameraOk ? "true" : "false", cameraErr,
@@ -616,6 +616,9 @@ document.getElementById('snapSwitch').onclick=function(){
 var on=!snapOn;setSnap(on);
 fetch('/snapshots?on='+(on?1:0)).catch(function(){});};
 
+setInterval(function(){fetch('/status').then(function(r){return r.json();})
+.then(function(s){if(s.follow!==followOn)setFollow(s.follow);
+if(s.snapshots!==snapOn)setSnap(s.snapshots);}).catch(function(){});},1000);
 var ov=document.getElementById('overlay');
 function drawState(s){var r=camEl.getBoundingClientRect();
 ov.width=r.width;ov.height=r.height;

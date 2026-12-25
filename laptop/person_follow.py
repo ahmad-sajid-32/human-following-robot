@@ -46,9 +46,9 @@ CENTRE_ZONE = 0.18     # person centre within +-18% of frame centre = centred
 TURN_ZONE = 0.35       # beyond +-35% the person is at the frame edge:
                        # strafe sideways; between zones, diagonal (G/H)
                        # so the car keeps moving forward while correcting
-CLOSE_FRAC = 0.75      # person taller than 75% of frame = too close, back up
-STOP_FRAC = 0.55       # taller than 55% = at following distance, stop
-FAR_FRAC = 0.30        # shorter than 30% = far, drive faster
+CLOSE_FRAC = 0.95      # low camera: box fills frame early; only near-full = too close
+STOP_FRAC = 0.80       # taller than 80% = at following distance, stop (car stays near)
+FAR_FRAC = 0.45        # shorter than 45% = far, drive faster
 logging.basicConfig(level=logging.INFO,
                     format="%(asctime)s | %(levelname)-5s | %(name)s | %(message)s",
                     datefmt="%H:%M:%S")
