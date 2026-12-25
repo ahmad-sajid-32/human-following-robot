@@ -62,9 +62,9 @@ class App(tk.Tk):
                        command=lambda: self.toggle("snapshots", self.snaps),
                        bg="#101418", fg="#e8eef4", selectcolor="#1a2129").pack(side="left", padx=12)
         pad = tk.Frame(self, bg="#101418"); pad.pack()
-        for r, cmds in enumerate([("G","↖"),("F","↑"),("H","↗")],
-                                 [("L","←"),("S","■"),("R","→")],
-                                 [("Q","↙"),("B","↓"),("E","↘")]):
+        for r, cmds in enumerate([[("G","↖"),("F","↑"),("H","↗")],
+                                  [("L","←"),("S","■"),("R","→")],
+                                  [("Q","↙"),("B","↓"),("E","↘")]]):
             for c, (cmd, label) in enumerate(cmds):
                 b = tk.Button(pad, text=label, width=6, height=2,
                               font=("Segoe UI", 14), bg="#1a2129", fg="#e8eef4")
