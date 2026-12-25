@@ -349,7 +349,6 @@ static esp_err_t snapshots_handler(httpd_req_t *req) {
     char val[8] = {0};
     if (httpd_query_key_value(query, "on", val, sizeof(val)) == ESP_OK)
       snapshotsMode = (val[0] == '1');
-      logEvent(snapshotsMode ? \"Phone snapshots ON\" : \"Phone snapshots OFF\");
   }
   logEvent(snapshotsMode ? "phone snapshots ON" : "phone snapshots off");
   httpd_resp_set_type(req, "application/json");
