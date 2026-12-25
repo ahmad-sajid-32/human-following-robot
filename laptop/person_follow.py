@@ -815,6 +815,7 @@ def main() -> None:
         else:
             print("Car not found on this network. "
                   "Pass its IP: START-ROBOT.bat <car-ip>")
+            return
     if args.car_ip:
         CAR = f"http://{args.car_ip}"
         STREAM_URL = f"http://{args.car_ip}:81/stream"
