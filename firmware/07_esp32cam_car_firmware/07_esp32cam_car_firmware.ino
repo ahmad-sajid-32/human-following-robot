@@ -49,6 +49,7 @@
 #include "esp_http_server.h"
 #include <Update.h>  // OTA web update (/update)
 #include <Preferences.h>  // NVS persistence for camera settings
+#include <ESPmDNS.h>  // car.local auto-discovery on home router
 
 // ---------------- config ----------------
 const char *AP_SSID = "HumanFollowingRobot";
@@ -301,7 +302,7 @@ static esp_err_t cmd_handler(httpd_req_t *req) {
 static esp_err_t status_handler(httpd_req_t *req) {
   char body[1200];
   int n = snprintf(body, sizeof(body),
-    "{\"fw\":\"v3.4\",\"cam\":%s,\"camErr\":%d,\"psram\":%s,\"cmd\":\"%c\","
+    "{\"fw\":\"v3.5\",\"cam\":%s,\"camErr\":%d,\"psram\":%s,\"cmd\":\"%c\","
     "\"follow\":%s,\"snapshots\":%s,\"F\":%d,\"B\":%d,\"L\":%d,\"R\":%d,"
     "\"rawUs\":[%d,%d,%d,%d],\"rise\":[%lu,%lu,%lu,%lu],\"pings\":%lu,\"echoIdle\":[%d,%d],\"snap\":%d,\"events\":[",
     cameraOk ? "true" : "false", cameraErr,
@@ -1021,6 +1022,8 @@ void setup() {
   // Lower TX power: WiFi transmit spikes sag a weak 5V boost on
   // battery power (AP never appears). 8.5 dBm still covers a room.
   WiFi.setTxPower(WIFI_POWER_8_5dBm);
+  MDNS.begin("car");  // http://car.local on home router/hotspot
+  MDNS.addService("http", "tcp", 80);
   startServer();
   lastCmdMs = millis();
 }

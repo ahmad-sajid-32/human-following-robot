@@ -23,7 +23,9 @@ Keys in the video window:  q = quit (car stops)   space = stop now
 """
 
 import argparse
+import concurrent.futures
 import logging
+import socket
 import json
 import time
 
@@ -733,6 +735,40 @@ def load_model(path):
         raise
 
 
+def _car_at(ip: str) -> bool:
+    try:
+        r = requests.get(f"http://{ip}/status", timeout=0.6)
+        return r.ok and '"fw"' in r.text
+    except requests.RequestException:
+        return False
+
+
+def discover_car() -> str | None:
+    """Find the car: AP address, car.local (mDNS), then subnet scan."""
+    if _car_at("192.168.4.1"):
+        return "192.168.4.1"
+    try:
+        ip = socket.gethostbyname("car.local")
+        if _car_at(ip):
+            return ip
+    except OSError:
+        pass
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))
+        local = s.getsockname()[0]
+        s.close()
+    except OSError:
+        return None
+    base = ".".join(local.split(".")[:3])
+    with concurrent.futures.ThreadPoolExecutor(64) as ex:
+        for ip, ok in zip((f"{base}.{i}" for i in range(1, 255)),
+                          ex.map(_car_at, (f"{base}.{i}" for i in range(1, 255)))):
+            if ok:
+                return ip
+    return None
+
+
 def main() -> None:
     global CAR, STREAM_URL
     ap = argparse.ArgumentParser(description="Human Following Robot - laptop brain")
@@ -769,6 +805,11 @@ def main() -> None:
                     help="brighten dark frames (gamma + CLAHE) before "
                          "detection")
     args = ap.parse_args()
+    if not args.car_ip and args.car == CAR:
+        found = discover_car()
+        if found:
+            print(f"Car auto-detected at {found}")
+            args.car_ip = found
     if args.car_ip:
         CAR = f"http://{args.car_ip}"
         STREAM_URL = f"http://{args.car_ip}:81/stream"
