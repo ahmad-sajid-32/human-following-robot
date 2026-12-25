@@ -7,7 +7,8 @@ REM Browser is NOT opened; open the dashboard yourself when ready.
 cd /d %~dp0
 if exist .venv\Scripts\python.exe (set PY=.venv\Scripts\python.exe) else (set PY=py)
 set CARIP=
-if not "%~1"=="" if not "%~1:~0,2%"=="--" set CARIP=%~1
+set ARG=%~1
+if defined ARG if not "%ARG:~0,2%"=="--" set CARIP=%ARG%
 if defined CARIP goto withip
 %PY% laptop\person_follow.py --watch phone %*
 goto done
