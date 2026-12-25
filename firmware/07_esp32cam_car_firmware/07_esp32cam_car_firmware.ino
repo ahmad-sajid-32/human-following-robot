@@ -303,7 +303,7 @@ static esp_err_t cmd_handler(httpd_req_t *req) {
 static esp_err_t status_handler(httpd_req_t *req) {
   char body[1200];
   int n = snprintf(body, sizeof(body),
-    "{\"fw\":\"v4.0\",\"cam\":%s,\"camErr\":%d,\"psram\":%s,\"cmd\":\"%c\","
+    "{\"fw\":\"v4.1\",\"cam\":%s,\"camErr\":%d,\"psram\":%s,\"cmd\":\"%c\","
     "\"follow\":%s,\"snapshots\":%s,\"F\":%d,\"B\":%d,\"L\":%d,\"R\":%d,"
     "\"rawUs\":[%d,%d,%d,%d],\"rise\":[%lu,%lu,%lu,%lu],\"pings\":%lu,\"echoIdle\":[%d,%d],\"snap\":%d,\"events\":[",
     cameraOk ? "true" : "false", cameraErr,
@@ -576,7 +576,7 @@ img.cam{height:100%;aspect-ratio:auto}
 window.onerror=function(m,u,l){
 fetch('/sim/clientlog?m='+encodeURIComponent('DASH JS ERROR '+l+': '+m))
 .catch(function(){});};
-var timer=null,followOn=false,snapOn=false,snapSeen=0;
+var timer=null,followOn=false,snapOn=false,snapSeen=0,toggleAt=0;
 var camEl=document.getElementById('cam');
 var rawStream='http://'+location.hostname+':'+(location.port=='8080'?'8080':'82')+'/stream';
 camEl.src=rawStream;
@@ -607,7 +607,7 @@ document.getElementById('followState').textContent=on?'ON':'OFF';
 document.getElementById('statusMain').textContent=
 on?'Following person':'Manual control';}
 document.getElementById('followSwitch').onclick=function(){
-var on=!followOn;setFollow(on);
+var on=!followOn;toggleAt=Date.now();setFollow(on);
 fetch('/follow?on='+(on?1:0)).catch(function(){
 fetch('/sim/follow?on='+(on?1:0)).catch(function(){});});};
 function setSnap(on){snapOn=on;
@@ -615,12 +615,9 @@ document.getElementById('snapSwitch').className='switch'+(on?' on':'');
 document.getElementById('snapState').textContent=on?'ON':'OFF';
 document.getElementById('snapState').style.color=on?'var(--ok)':'#8a93a3';}
 document.getElementById('snapSwitch').onclick=function(){
-var on=!snapOn;setSnap(on);
+var on=!snapOn;toggleAt=Date.now();setSnap(on);
 fetch('/snapshots?on='+(on?1:0)).catch(function(){});};
 
-setInterval(function(){fetch('/status').then(function(r){return r.json();})
-.then(function(s){if(s.follow!==followOn)setFollow(s.follow);
-if(s.snapshots!==snapOn)setSnap(s.snapshots);}).catch(function(){});},1000);
 var ov=document.getElementById('overlay');
 function drawState(s){var r=camEl.getBoundingClientRect();
 ov.width=r.width;ov.height=r.height;
@@ -662,8 +659,8 @@ Math.min(100,j.F/3)+'%';
 j.F<15?'var(--danger)':(j.F<40?'#eab308':'var(--ok)');
 j.cam?'Camera OK':'Camera error';
 'cmd '+j.cmd+' - sensors guarding';
-if(typeof j.follow!=='undefined'&&j.follow!==followOn)setFollow(j.follow);
-if(typeof j.snapshots!=='undefined'&&j.snapshots!==snapOn)setSnap(j.snapshots);
+if(Date.now()-toggleAt>2000&&typeof j.follow!=='undefined'&&j.follow!==followOn)setFollow(j.follow);
+if(Date.now()-toggleAt>2000&&typeof j.snapshots!=='undefined'&&j.snapshots!==snapOn)setSnap(j.snapshots);
 if(j.snap&&j.snap!==snapSeen){snapSeen=j.snap;var si=document.getElementById('snapImg');si.src='/snapshot.jpg?t='+j.snap;si.style.display='block';}
 if(j.events)document.getElementById('eventLog').innerHTML=
 j.events.map(function(e){return '<div>'+e+'</div>';}).join('')||'no events yet';
