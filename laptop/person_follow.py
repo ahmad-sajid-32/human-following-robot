@@ -138,9 +138,9 @@ def decide_explain(cx: float, height_frac: float,
                 # (arc toward the freer side) instead of sitting in
                 # the safety block forever.
                 if left > right + 15:
-                    return "Q", SPEED_SLOW, "blocked ahead, reversing out left"
+                    return "E", SPEED_SLOW, "blocked ahead, reversing out left"
                 if right > left + 15:
-                    return "E", SPEED_SLOW, "blocked ahead, reversing out right"
+                    return "Q", SPEED_SLOW, "blocked ahead, reversing out right"
                 return "B", SPEED_SLOW, "blocked ahead, reversing out"
             if left > right + 20:
                 return "G", SPEED_SLOW, "obstacle ahead, diagonal left"
@@ -155,15 +155,15 @@ def decide_explain(cx: float, height_frac: float,
     # Q rotates the heading away from them.
     if have_dist and dist_cm < DIST_TOO_CLOSE:
         if offset < -CENTRE_ZONE:
-            return "Q", SPEED_SLOW, "too close, reversing left"
+            return "E", SPEED_SLOW, "too close, reversing left"
         if offset > CENTRE_ZONE:
-            return "E", SPEED_SLOW, "too close, reversing right"
+            return "Q", SPEED_SLOW, "too close, reversing right"
         return "B", SPEED_SLOW, "person too close (sensor)"
     if not have_dist and height_frac > CLOSE_FRAC:
         if offset < -CENTRE_ZONE:
-            return "Q", SPEED_SLOW, "too close, reversing left"
+            return "E", SPEED_SLOW, "too close, reversing left"
         if offset > CENTRE_ZONE:
-            return "E", SPEED_SLOW, "too close, reversing right"
+            return "Q", SPEED_SLOW, "too close, reversing right"
         return "B", SPEED_SLOW, "person too close (camera)"
     at_distance = (dist_cm <= DIST_STOP) if have_dist \
         else (height_frac > STOP_FRAC)
