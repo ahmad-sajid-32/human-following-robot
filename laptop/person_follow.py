@@ -772,6 +772,7 @@ def discover_car() -> str | None:
 def main() -> None:
     global CAR, STREAM_URL
     ap = argparse.ArgumentParser(description="Human Following Robot - laptop brain")
+    ap.add_argument("positional", nargs="?", default=None, help="optional car IP")
     ap.add_argument("--car", default=CAR, help="car base URL (or simulator)")
     ap.add_argument("--car-ip", default=None,
                     help="car IP on home router/hotspot, e.g. 192.168.1.50; "
@@ -805,6 +806,8 @@ def main() -> None:
                     help="brighten dark frames (gamma + CLAHE) before "
                          "detection")
     args = ap.parse_args()
+    if args.positional and not args.car_ip:
+        args.car_ip = args.positional
     if not args.car_ip and args.car == CAR:
         found = discover_car()
         if found:
