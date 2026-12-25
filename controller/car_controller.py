@@ -59,9 +59,20 @@ class App(tk.Tk):
         except Exception: pass
         tk.Label(head, text="Human Following Robot", fg=TXT, bg=BG,
                  font=("Segoe UI", 19, "bold")).pack(side="left", padx=12)
-        self.status = tk.Label(head, text="●  Searching for car…", fg=MUT, bg=BG,
+        self.status = tk.Label(head, text="●  Not connected", fg=MUT, bg=BG,
                                font=("Segoe UI", 11, "bold"))
-        self.status.pack(side="right")
+        self.status.pack(side="right", padx=(12, 0))
+        tk.Button(head, text="Connect", command=self.connect_manual, relief="flat",
+                  bg=RED, fg="white", activebackground="#c1171f",
+                  font=("Segoe UI", 11, "bold"), cursor="hand2",
+                  padx=16, pady=4).pack(side="right")
+        self.ip = tk.Entry(head, width=16, bg=CARD, fg=TXT, insertbackground=TXT,
+                           relief="flat", font=("Segoe UI", 11),
+                           highlightbackground=LINE, highlightthickness=1)
+        self.ip.insert(0, "192.168.4.1")
+        self.ip.pack(side="right", padx=(0, 8), ipady=5)
+        tk.Label(head, text="Car IP", fg=MUT, bg=BG,
+                 font=("Segoe UI", 11, "bold")).pack(side="right", padx=(0, 6))
 
         body = tk.Frame(self, bg=BG); body.pack(fill="both", expand=True, padx=22, pady=8)
         left = tk.Frame(body, bg=CARD, highlightbackground=LINE, highlightthickness=1)
@@ -110,13 +121,19 @@ class App(tk.Tk):
                               font=("Segoe UI", 10), highlightthickness=0)
         self.log.pack(fill="both", expand=True, padx=10, pady=(0, 10))
 
-        threading.Thread(target=self.connect, daemon=True).start()
         self.after(1500, self.poll)
 
-    def connect(self):
+    def connect_manual(self):
+        ip = self.ip.get().strip()
+        if not ip:
+            self.status.config(text="●  Enter the car IP first", fg=RED)
+            return
+        self.status.config(text=f"●  Connecting to {ip}…", fg=MUT)
+        threading.Thread(target=self.connect, args=(ip,), daemon=True).start()
+
+    def connect(self, ip):
         global CAR
-        ip = discover()
-        if ip:
+        if _car_at(ip):
             CAR = f"http://{ip}"
             self.status.config(text=f"●  Connected — {ip}", fg="#3ddc84")
             threading.Thread(target=self.stream, daemon=True).start()
