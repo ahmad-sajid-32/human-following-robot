@@ -651,7 +651,7 @@ class SensorPoller:
                 self.snapshots = bool(d.get("snapshots"))
             except Exception:
                 self.distances = None
-            time.sleep(0.2)       # 5 Hz is plenty for following
+            time.sleep(0.1)       # 10 Hz: manual override must land fast
 
     def front(self):
         if self.distances and self.distances["F"] < 400:
@@ -1071,7 +1071,11 @@ def main() -> None:
         draw_hud(frame, state, cmd, speed, reason, sensors.distances,
                  fps, follow_off)
 
-        if now - last_cmd_time >= CMD_EVERY:
+        if follow_off:
+            # Manual override: send NOTHING. Repeating stop here would
+            # fight the dashboard buttons/keyboard (bug found 25 Dec).
+            stable_cmd, pending_cmd, pending_count = "S", None, 0
+        elif now - last_cmd_time >= CMD_EVERY:
             send(cmd, speed)
             last_cmd_time = now
 
