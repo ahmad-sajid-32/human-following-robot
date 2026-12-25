@@ -82,6 +82,10 @@ class App(tk.Tk):
         self.cam = tk.Label(left, text="Camera feed will appear here", fg=MUT, bg="#0a0e13",
                             font=("Segoe UI", 12))
         self.cam.pack(fill="both", expand=True, padx=10, pady=10)
+        self.snap_label = tk.Label(left, text="", fg=MUT, bg=CARD,
+                                   font=("Segoe UI", 10))
+        self.snap_label.pack()
+        self._snap_count = 0
         row = tk.Frame(left, bg=CARD); row.pack(pady=(0, 12))
         for text, var, name in [("Follow me", self.follow, "follow"),
                                 ("Phone snapshots", self.snaps, "snapshots")]:
@@ -198,6 +202,17 @@ class App(tk.Tk):
                 f"{CAR}/{name}", params={"on": int(var.get())}, timeout=1),
                 daemon=True).start()
 
+    def _load_snapshot(self):
+        try:
+            r = requests.get(f"{CAR}/snapshot.jpg", timeout=2)
+            if r.ok and r.content:
+                img = Image.open(io.BytesIO(r.content)).resize((320, 200))
+                photo = ImageTk.PhotoImage(img)
+                self.snap_label.config(image=photo, text="Latest phone snapshot")
+                self.snap_label.image = photo
+        except Exception:
+            pass
+
     def poll(self):
         if CAR:
             try:
@@ -208,6 +223,10 @@ class App(tk.Tk):
                 for e in st.get("events", []):
                     self.log.insert("end", str(e))
                 self.log.see("end")
+                if st.get("snap", 0) != self._snap_count:
+                    self._snap_count = st.get("snap", 0)
+                    threading.Thread(target=self._load_snapshot,
+                                     daemon=True).start()
             except Exception:
                 pass
         self.after(1500, self.poll)
