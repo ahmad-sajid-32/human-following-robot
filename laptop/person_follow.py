@@ -422,21 +422,16 @@ def histogram_distance(a, b):
 
 def lost_command(seconds_lost: float, last_offset: float | None,
                  search: bool = False) -> tuple[str, int, str]:
-    """What to do when the person is not in frame.
+    """What to do when the person is not detected.
 
-    The car remembers which side the person was last seen on. For a
-    short grace period it keeps turning gently toward that side --
-    the usual case is the person slipped out of frame DURING a turn,
-    so continuing the same turn brings them back. After the grace
-    period it stops (or slow-searches if enabled) instead of spinning
-    forever and losing its orientation completely."""
-    if last_offset is not None and seconds_lost < 2.5:
-        side = "L" if last_offset < 0 else "R"
-        return side, SPEED_TURN_SLOW, "person lost, turning to last seen side"
-    if search and seconds_lost > 3.0:
-        return "L", SPEED_TURN_SLOW, "searching..."
-    return "S", 0, "no person"
-
+    Most losses are missed detections while the person is still in
+    frame (Ahmad, 26 Dec 2026: re-acquisition takes 3-4 s), so the
+    car stops and waits in place instead of turning to search --
+    turning only moves the person further from where the model
+    last saw them. After the grace period it stays stopped."""
+    if seconds_lost < 4.0:
+        return "S", 0, "person lost, waiting to re-acquire"
+    return "S", 0, "person lost"
 
 class StateServer:
     """Publishes detection state as JSON on port 8090. The dashboard
