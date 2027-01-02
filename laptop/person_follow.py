@@ -683,14 +683,8 @@ def draw_hud(frame, state, cmd, speed, reason, distances, fps, follow_off):
     blue = (255, 200, 160)
     green = (120, 230, 60)
     red = (60, 60, 235)
-    label = "FOLLOW OFF" if follow_off else state
-    (tw, _), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.7, 2)
-    cv2.rectangle(frame, (16, 16), (86 + tw, 64), dark, -1)
     cv2.rectangle(frame, (w - 150, 16), (w - 16, 64), dark, -1)
     cv2.rectangle(frame, (16, h - 76), (w - 16, h - 16), dark, -1)
-    cv2.circle(frame, (42, 40), 8, red if follow_off else green, -1)
-    cv2.putText(frame, label, (60, 48), cv2.FONT_HERSHEY_SIMPLEX, 0.7,
-                white, 2)
     cv2.putText(frame, f"{fps:.0f} fps", (w - 128, 48),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.7, white, 2)
     cv2.putText(frame, f"{cmd} {speed}", (34, h - 34),
@@ -1045,7 +1039,7 @@ def main() -> None:
         follow_off = sensors.follow is False and not args.ignore_toggle
         if follow_off:
             cmd, speed = "S", 0
-            reason = "follow off - dashboard toggle"
+            reason = "waiting"
         # Smoothing: a new direction must repeat once before it replaces
         # the current one, so single-frame detection jitter cannot jerk
         # the car. Stop/back always apply immediately (safety first).

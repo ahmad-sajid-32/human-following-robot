@@ -287,7 +287,7 @@ static esp_err_t cmd_handler(httpd_req_t *req) {
     char srcv[8] = {0};
     if (httpd_query_key_value(query, "src", srcv, sizeof(srcv)) == ESP_OK
         && srcv[0] == 'u' && followMode) { followMode = false;
-        logEvent("Manual override - follow OFF"); }
+}
     lastCmdMs = millis();
     applyDrive();
   }
@@ -303,7 +303,7 @@ static esp_err_t cmd_handler(httpd_req_t *req) {
 static esp_err_t status_handler(httpd_req_t *req) {
   char body[1200];
   int n = snprintf(body, sizeof(body),
-    "{\"fw\":\"v4.1\",\"cam\":%s,\"camErr\":%d,\"psram\":%s,\"cmd\":\"%c\","
+    "{\"fw\":\"v4.2\",\"cam\":%s,\"camErr\":%d,\"psram\":%s,\"cmd\":\"%c\","
     "\"follow\":%s,\"snapshots\":%s,\"F\":%d,\"B\":%d,\"L\":%d,\"R\":%d,"
     "\"rawUs\":[%d,%d,%d,%d],\"rise\":[%lu,%lu,%lu,%lu],\"pings\":%lu,\"echoIdle\":[%d,%d],\"snap\":%d,\"events\":[",
     cameraOk ? "true" : "false", cameraErr,
@@ -333,7 +333,6 @@ static esp_err_t follow_handler(httpd_req_t *req) {
     char val[8] = {0};
     if (httpd_query_key_value(query, "on", val, sizeof(val)) == ESP_OK)
       followMode = (val[0] == '1');
-      logEvent(followMode ? "Follow mode ON" : "Follow mode OFF");
   }
   char body[32];
   snprintf(body, sizeof(body), "{\"follow\":%s}",
@@ -546,9 +545,6 @@ img.cam{height:100%;aspect-ratio:auto}
 <div class='sub' id='conn'>connecting...</div></header>
 <div class='grid'>
 <div class='col'>
-<div class='card status'><h2>Status</h2>
-<div class='main' id='statusMain'>Manual control</div>
-</div>
 <div class='card camwrap'><h2>Camera</h2><div class='cambox' style='position:relative'><img class='cam' id='cam'><canvas id='overlay' style='position:absolute;inset:0;width:100%;height:100%;pointer-events:none'></canvas></div></div>
 <div class='toggles'>
 <div class='card follow off' id='followCard'><h2>Follow mode</h2>
@@ -604,8 +600,7 @@ function setFollow(on){followOn=on;
 document.getElementById('followSwitch').className='switch'+(on?' on':'');
 document.getElementById('followCard').className='card follow'+(on?'':' off');
 document.getElementById('followState').textContent=on?'ON':'OFF';
-document.getElementById('statusMain').textContent=
-on?'Following person':'Manual control';}
+}
 document.getElementById('followSwitch').onclick=function(){
 var on=!followOn;toggleAt=Date.now();setFollow(on);
 fetch('/follow?on='+(on?1:0)).catch(function(){
@@ -634,12 +629,9 @@ c.strokeRect(b[0]*ov.width,b[1]*ov.height,(b[2]-b[0])*ov.width,(b[3]-b[1])*ov.he
 c.fillStyle=o.watch?'#ff00ff':'#ff9f1a';c.font='bold 13px system-ui';
 c.fillText(o.label.toUpperCase(),b[0]*ov.width,b[1]*ov.height-5);});
 c.fillStyle='rgba(12,14,18,0.82)';
-c.fillRect(12,12,190,40);c.fillRect(ov.width-112,12,100,40);
+c.fillRect(ov.width-112,12,100,40);
 c.fillRect(12,ov.height-56,ov.width-24,44);
-c.fillStyle=s.follow_off?'#eb3c3c':'#3ce678';
-c.beginPath();c.arc(32,32,7,0,7);c.fill();
 c.fillStyle='#fff';c.font='bold 15px system-ui';
-c.fillText(s.follow_off?'FOLLOW OFF':s.state,48,38);
 c.fillText(s.fps+' fps',ov.width-92,38);
 c.fillStyle='#ffd166';c.font='bold 20px system-ui';
 c.fillText(s.cmd+' '+s.speed,26,ov.height-26);
